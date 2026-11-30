@@ -361,6 +361,9 @@ public static class SelfTest
             Require(addError is null || addError == HostText.PanelAddLimit, $"Thêm thói quen từ widget lỗi: {addError}");
 
             // 6f) Đổi màn hình/độ phân giải/DPI: vị trí giữa mép trên được tính lại (giả lập bằng cách đẩy viên thuốc đi nơi khác rồi buộc kiểm tra lại).
+            // Lấy vị trí chuẩn từ chính PositionHubAsync (PlaceAt dời cả đích lò xo) thay vì đọc hub.Left lúc hoạt ảnh siêu gọn
+            // có thể chưa dừng hẳn: trên máy CI vẽ bằng phần mềm, đọc giữa hoạt ảnh cho ra vị trí lệch và làm bước này hỏng ngẫu nhiên.
+            await controller.ForceIslandRecheckForTestAsync();
             var correctLeft = hub.Left;
             var correctTop = hub.Top;
             hub.PlaceAt(correctLeft + 200, correctTop + 120);
