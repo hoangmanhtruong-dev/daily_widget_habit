@@ -85,7 +85,7 @@ public sealed class QuickTodoRepository : RepositoryBase, IQuickTodoRepository
     {
         await using var connection = await Database.OpenConnectionAsync();
         await using var command = Command(connection, null, """
-            SELECT id, title, day, is_done, created_at, completed_at
+            SELECT id, title, day, is_done, created_at, completed_at, rollover
             FROM quick_todos
             WHERE day = $day
             ORDER BY is_done ASC, created_at ASC;
@@ -102,7 +102,8 @@ public sealed class QuickTodoRepository : RepositoryBase, IQuickTodoRepository
                 Sql.ToDateOnly(reader.GetString(2)),
                 reader.GetInt32(3) != 0,
                 Sql.ToTimestamp(reader.GetString(4)),
-                Sql.ToTimestampOrNull(reader.IsDBNull(5) ? null : reader.GetString(5))));
+                Sql.ToTimestampOrNull(reader.IsDBNull(5) ? null : reader.GetString(5)),
+                reader.GetInt32(6) != 0));
         }
 
         return list;
@@ -115,8 +116,8 @@ public sealed class QuickTodoRepository : RepositoryBase, IQuickTodoRepository
         await InTransactionAsync((connection, transaction) =>
         {
             using var command = Command(connection, transaction, """
-                INSERT INTO quick_todos (id, title, day, is_done, created_at, completed_at)
-                VALUES ($id, $title, $day, $done, $created, $completed);
+                INSERT INTO quick_todos (id, title, day, is_done, created_at, completed_at, rollover)
+                VALUES ($id, $title, $day, $done, $created, $completed, $rollover);
                 """);
             command.Parameters.AddWithValue("$id", todo.Id.ToString("D"));
             command.Parameters.AddWithValue("$title", todo.Title);
@@ -124,6 +125,7 @@ public sealed class QuickTodoRepository : RepositoryBase, IQuickTodoRepository
             command.Parameters.AddWithValue("$done", todo.IsDone ? 1 : 0);
             command.Parameters.AddWithValue("$created", Sql.ToSqlTimestamp(todo.CreatedAt));
             command.Parameters.AddWithValue("$completed", (object?)Sql.ToSqlTimestamp(todo.CompletedAt) ?? DBNull.Value);
+            command.Parameters.AddWithValue("$rollover", todo.Rollover ? 1 : 0);
             command.ExecuteNonQuery();
             return 0;
         });

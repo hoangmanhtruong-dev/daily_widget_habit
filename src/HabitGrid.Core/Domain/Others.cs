@@ -62,4 +62,28 @@ public interface IEntitlements
 
     /// <summary>Số routine tối đa (Free 2, Plus không giới hạn).</summary>
     int MaxRoutines => IsPlus ? int.MaxValue : 2;
+
+    /// <summary>Số bước con (Substeps) tối đa mỗi thói quen (Free 3, Pro không giới hạn).</summary>
+    int MaxSubstepsPerHabit => IsPlus ? int.MaxValue : FreeEntitlements.FreeMaxSubstepsPerHabit;
+
+    /// <summary>Số mục tiêu đang hoạt động tối đa (Free 2, Pro không giới hạn).</summary>
+    int MaxActiveGoals => IsPlus ? int.MaxValue : FreeEntitlements.FreeMaxActiveGoals;
+
+    /// <summary>Mở khóa sóng não Binaural Beats trong phòng Focus (Pro).</summary>
+    bool CanUseBinauralAudio => IsPlus;
+
+    /// <summary>Mở khóa toàn bộ Protocol Marketplace gói Pro.</summary>
+    bool CanUseProProtocols => IsPlus;
+
+    /// <summary>Mở khóa xuất Obsidian Vault Markdown và Local MCP AI Bridge (Pro).</summary>
+    bool CanUseObsidianAndMcp => IsPlus;
+
+    /// <summary>Mở khóa Time-blocking không giới hạn &amp; Auto-Schedule (Free tối đa 3 block/ngày).</summary>
+    bool CanUseUnlimitedTimeBlocks => IsPlus;
+
+    /// <summary>Mở khóa đồng bộ GitHub/Linear Issues và tạo Daily Standup Markdown (Pro).</summary>
+    bool CanUseIssueSyncAndStandup => IsPlus;
+
+    /// <summary>Số thói quen tối đa kích hoạt qua Local Webhook API (Free 1, Pro không giới hạn).</summary>
+    int MaxLocalWebhookHabits => IsPlus ? int.MaxValue : FreeEntitlements.FreeMaxLocalWebhookHabits;
 }

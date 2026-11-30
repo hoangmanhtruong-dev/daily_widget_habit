@@ -2,35 +2,103 @@
     x:Class="HabitGrid.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:HabitGrid.WinUI.Controls">
+    xmlns:controls="using:HabitGrid.WinUI.Controls"
+    xmlns:studio="using:HabitGrid.WinUI.Controls.Studio">
 
     <Grid x:Name="Root">
-        <!-- Nền canvas + đốm màu trôi, nằm dưới mọi thứ -->
+        <!-- Subtle Obsidian Carbon / Warm Paper canvas backdrop -->
         <controls:GradientBackdrop x:Name="Backdrop" />
 
-        <Grid RowDefinitions="Auto,*">
-            <!-- Thanh tiêu đề trong suốt (kéo được). Nút hệ thống ở góc phải do Windows vẽ. -->
-            <Grid x:Name="TitleBar" Height="48" ColumnDefinitions="Auto,*,Auto" Padding="22,0,150,0" ColumnSpacing="12">
-                <Border Width="22" Height="22" CornerRadius="7" Background="{StaticResource AccentGradientBrush}"
-                        VerticalAlignment="Center">
-                    <Border Width="8" Height="8" CornerRadius="2" Background="#CCFFFFFF"
-                            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,4,0" />
-                </Border>
-                <TextBlock Grid.Column="1" x:Name="TitleText" VerticalAlignment="Center"
-                           FontFamily="{StaticResource DisplayBoldFont}" FontWeight="Bold" FontSize="14"
-                           Foreground="{StaticResource TextPrimaryBrush}" />
-                <Border Grid.Column="2" x:Name="StreakChip" Visibility="Collapsed" VerticalAlignment="Center"
-                        CornerRadius="{StaticResource RadiusPill}" Padding="12,5"
-                        Background="{StaticResource CardIdleBrush}" BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1">
-                    <TextBlock x:Name="StreakChipText" FontFamily="{StaticResource DisplayBoldFont}" FontWeight="Bold" FontSize="13"
+        <Grid RowDefinitions="Auto,*,Auto">
+            <!-- Row 0: Sleek 44px Graphite Teal Glass TitleBar -->
+            <Grid x:Name="TitleBar" Grid.Row="0" Height="44" Padding="14,0,142,0" ColumnSpacing="8"
+                  Background="{StaticResource LiquidHeaderBrush}"
+                  BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="0,0,0,1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Subtle Brand Mark -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Width="20" Height="20" CornerRadius="6" Background="{StaticResource AccentGradientBrush}"
+                            VerticalAlignment="Center">
+                        <Border Width="6" Height="6" CornerRadius="2" Background="{StaticResource OnAccentBrush}"
+                                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0" />
+                    </Border>
+                    <TextBlock x:Name="TitleText" VerticalAlignment="Center"
+                               FontFamily="{StaticResource UiVariableFont}" FontWeight="Bold" FontSize="13"
                                Foreground="{StaticResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <!-- Drag region spanning left & right gaps around centered FocusBar -->
+                <Border Grid.Column="1" Grid.ColumnSpan="3" x:Name="TitleDragLeft" Background="Transparent" />
+
+                <!-- Center: In-App Focus Capsule -->
+                <studio:InAppFocusBar Grid.Column="2" x:Name="FocusBar" VerticalAlignment="Center" />
+
+                <!-- Right: Unified Monochrome Secondary Status Capsule -->
+                <Border Grid.Column="4" x:Name="StatusCapsule" VerticalAlignment="Center" Height="30"
+                        CornerRadius="12" Padding="8,0,4,0"
+                        Background="{StaticResource Surface2Brush}"
+                        BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border x:Name="MomentumChip" VerticalAlignment="Center" Background="Transparent" Padding="2,2">
+                            <TextBlock x:Name="MomentumChipText" FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold" FontSize="11.5"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource TextSecondaryBrush}" Text="⚡ 0" />
+                        </Border>
+
+                        <Border x:Name="StreakDivider" Width="1" Height="14" Visibility="Collapsed"
+                                Background="{StaticResource StrokeSubtleBrush}" VerticalAlignment="Center" />
+
+                        <Border x:Name="StreakChip" Visibility="Collapsed" VerticalAlignment="Center" Background="Transparent" Padding="2,2">
+                            <TextBlock x:Name="StreakChipText" FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold" FontSize="11.5"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                        </Border>
+
+                        <Border Width="1" Height="14" Background="{StaticResource StrokeSubtleBrush}" VerticalAlignment="Center" />
+
+                        <Border x:Name="CoinsChip" VerticalAlignment="Center" Background="Transparent" Padding="2,2">
+                            <TextBlock x:Name="CoinsChipText" FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold" FontSize="11.5"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource TextSecondaryBrush}" Text="🪙 0" />
+                        </Border>
+
+                        <Border Width="1" Height="14" Background="{StaticResource StrokeSubtleBrush}" VerticalAlignment="Center" />
+
+                        <Button x:Name="DiscreetToggleButton" Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0"
+                                CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                VerticalAlignment="Center" Click="OnDiscreetToggleClick">
+                            <TextBlock x:Name="DiscreetToggleIcon" Text="👁" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </Button>
+
+                        <Border Width="1" Height="14" Background="{StaticResource StrokeSubtleBrush}" VerticalAlignment="Center" />
+
+                        <Button x:Name="ProBadgeButton" Height="22" MinHeight="22" Padding="7,0"
+                                CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                VerticalAlignment="Center" Click="OnProBadgeClick">
+                            <TextBlock x:Name="ProBadgeText" Text="PRO" FontSize="10.5"
+                                       FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                        </Button>
+                    </StackPanel>
                 </Border>
             </Grid>
 
-            <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
-                <controls:IconRail x:Name="Rail" />
-                <Frame Grid.Column="1" x:Name="ContentFrame" />
-            </Grid>
+            <!-- Row 1: 100%-Width Studio Content Canvas (scroll ends cleanly above Row 2 Footer) -->
+            <Frame x:Name="ContentFrame" Grid.Row="1" />
+
+            <!-- Row 2: Dedicated Footer Band with Floating Glass Dock -->
+            <Border x:Name="FooterBand" Grid.Row="2" Padding="16,6,16,12"
+                    Background="{StaticResource HeaderGlassBrush}"
+                    BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="0,1,0,0">
+                <studio:FloatingBottomDock x:Name="BottomDock" HorizontalAlignment="Center" />
+            </Border>
         </Grid>
     </Grid>
 </Window>

@@ -220,7 +220,7 @@ public static class RoutineEditorDialog
         panel.Children.Add(count);
         panel.Children.Add(error);
 
-        var dialog = new ContentDialog
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.T(editing is null ? "routine.create" : "routine.edit"),
@@ -228,7 +228,7 @@ public static class RoutineEditorDialog
             PrimaryButtonText = Ui.T("editor.save"),
             CloseButtonText = Ui.T("editor.cancel"),
             DefaultButton = ContentDialogButton.Primary
-        };
+        });
 
         dialog.PrimaryButtonClick += async (_, args) =>
         {

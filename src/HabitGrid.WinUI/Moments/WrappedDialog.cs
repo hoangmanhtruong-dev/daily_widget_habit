@@ -96,14 +96,14 @@ public static class WrappedDialog
         panel.Children.Add(nav);
         panel.Children.Add(status);
 
-        var dialog = new ContentDialog
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.T("wrapped.title"),
             Content = new ScrollViewer { Content = panel, MaxHeight = 760 },
             PrimaryButtonText = Ui.T("share.save"),
             CloseButtonText = Ui.T("plus.close")
-        };
+        });
 
         dialog.PrimaryButtonClick += async (_, args) =>
         {

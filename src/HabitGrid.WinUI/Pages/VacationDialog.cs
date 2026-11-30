@@ -42,7 +42,7 @@ public static class VacationDialog
         panel.Children.Add(new TextBlock { Text = Ui.Loc.Format("vacation.limit", max), Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"], TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(error);
 
-        var dialog = new ContentDialog
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.T("vacation.title"),
@@ -50,7 +50,7 @@ public static class VacationDialog
             PrimaryButtonText = Ui.T("vacation.start"),
             CloseButtonText = Ui.T("plus.close"),
             DefaultButton = ContentDialogButton.Primary
-        };
+        });
         var started = false;
 
         dialog.PrimaryButtonClick += async (_, args) =>

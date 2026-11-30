@@ -1,16 +1,20 @@
+using System.Numerics;
 using HabitGrid.Core.Domain.Monetization;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.ViewModels;
+using HabitGrid.WinUI.Controls.Studio;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace HabitGrid.WinUI.Plus;
 
 /// <summary>
-/// Paywall Plus (02-UX-SCREENS §12): Buddy cầm vé, lợi ích, 3 gói với giá đầy đủ, ghi rõ tự gia hạn và cách hủy,
-/// nút "Để sau" rõ ràng, nút khôi phục. Chỉ mở khi người dùng chạm giới hạn hoặc tự mở; mua chỉ khi bấm "Chọn gói này".
+/// Paywall Plus (02-UX-SCREENS §12) — Graphite Teal Liquid Glass Sheet (#354666 glass, #263753 plan tiles,
+/// #94F5D3 CTA + #0B1722 dark ink). Preserves all Store, Trial, Legacy Promo, Restore, and Buy invariants.
 /// </summary>
 public static class PaywallDialog
 {
@@ -25,34 +29,104 @@ public static class PaywallDialog
         }
 
         _open = true;
+        var callerFocused = FocusManager.GetFocusedElement(root) as Control;
 
         try
         {
-            var vm = new PaywallViewModel(App.Host.Get<PlusService>(), source);
+            var vm = new PaywallViewModel(App.Host.Get<PlusService>(), source, Ui.Loc.Language);
             await vm.LoadAsync();
 
-            var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0) };
-            var panel = new StackPanel { Spacing = 12, Width = 720 };
+            var statusBanner = SharedStates.StatusBanner(StatusKind.Info, string.Empty);
+            statusBanner.Visibility = Visibility.Collapsed;
+
+            var viewportWidth = root.Size.Width > 0 ? root.Size.Width : 1200;
+            var viewportHeight = root.Size.Height > 0 ? root.Size.Height : 760;
+            var sheetWidth = Math.Clamp(viewportWidth - 48, 480, 768);
+            var isCompact = sheetWidth < 640;
+
+            var panel = new StackPanel { Spacing = 14 };
+
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
-                Content = new ScrollViewer { Content = panel, MaxHeight = 640, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-                CloseButtonText = Ui.T("plus.close"),
-                SecondaryButtonText = Ui.T("plus.restore"),
-                DefaultButton = ContentDialogButton.None
+                Padding = new Thickness(0),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(22)
             };
+            dialog.Resources["ContentDialogPadding"] = new Thickness(0);
+            dialog.Resources["ContentDialogMaxWidth"] = 820.0;
+            dialog.Resources["ContentDialogMinWidth"] = 460.0;
+            dialog.Resources["ContentDialogBorderWidth"] = new Thickness(0);
+            dialog.Resources["SmokeFillColor"] = Windows.UI.Color.FromArgb(128, 11, 23, 34);
+            dialog.Resources["ContentDialogSmokeLayerBackground"] = new SolidColorBrush(Windows.UI.Color.FromArgb(128, 11, 23, 34));
 
-            // Bento paywall rộng 720: nới giới hạn bề rộng mặc định (548) của ContentDialog.
-            dialog.Resources["ContentDialogMaxWidth"] = 800.0;
+            // Top bar: Graphite Teal PRO header + close button
+            var headerGrid = new Grid { ColumnSpacing = 12, Padding = new Thickness(22, 18, 16, 14) };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Đầu trang: Buddy cầm vé + lý do mở (nếu chạm giới hạn).
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-            head.Children.Add(new TextBlock { Text = "🐣🎟️", FontSize = 40, VerticalAlignment = VerticalAlignment.Center });
+            var mark = new Border
+            {
+                Width = 42,
+                Height = 42,
+                CornerRadius = new CornerRadius(13),
+                Background = ResBrush("AccentTintBrush"),
+                BorderBrush = ResBrush("BorderActiveBrush"),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "✦",
+                    FontSize = 20,
+                    Foreground = ResBrush("AccentBrandBrush"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            headerGrid.Children.Add(mark);
+
             var titles = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            titles.Children.Add(new TextBlock { Text = Ui.T("plus.name"), Style = (Style)Application.Current.Resources["TitleDisplayTextStyle"] });
-            titles.Children.Add(new TextBlock { Text = Ui.T("plus.tagline"), Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"], TextWrapping = TextWrapping.Wrap });
-            head.Children.Add(titles);
-            panel.Children.Add(head);
+            titles.Children.Add(new TextBlock
+            {
+                Text = Ui.T("plus.name"),
+                Style = ResStyle("TitleDisplayTextStyle"),
+                FontSize = 22,
+                LineHeight = 28
+            });
+            titles.Children.Add(new TextBlock
+            {
+                Text = Ui.T("plus.tagline"),
+                Style = ResStyle("BodySecondaryTextStyle"),
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap
+            });
+            Grid.SetColumn(titles, 1);
+            headerGrid.Children.Add(titles);
+
+            var closeX = new Button
+            {
+                Width = 30,
+                Height = 30,
+                MinWidth = 30,
+                MinHeight = 30,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Top,
+                Content = new FontIcon
+                {
+                    Glyph = "\uE711",
+                    FontSize = 11,
+                    Foreground = ResBrush("TextMutedBrush")
+                }
+            };
+            AutomationProperties.SetName(closeX, Ui.T("plus.close"));
+            closeX.Click += (_, _) => dialog.Hide();
+            Grid.SetColumn(closeX, 2);
+            headerGrid.Children.Add(closeX);
 
             var reason = source switch
             {
@@ -63,17 +137,19 @@ public static class PaywallDialog
 
             var plus = App.Host.Get<PlusService>();
 
-            if (plus.Status.Tier == HabitGrid.Core.Domain.Monetization.PlusTier.Promo)
+            if (plus.Status.Tier == PlusTier.Promo)
             {
-                panel.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Success, Message = Ui.Loc.Format("plus.promo.active", plus.PromoDaysLeft) });
+                panel.Children.Add(SharedStates.StatusBanner(
+                    StatusKind.Success,
+                    Ui.Loc.Format("plus.promo.active", plus.PromoDaysLeft)));
             }
 
             if (reason is not null)
             {
-                panel.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational, Message = reason });
+                panel.Children.Add(SharedStates.StatusBanner(StatusKind.Info, reason));
             }
 
-            // Lưới Bento 6 ô quyền lợi (v3, thay danh sách 15 dòng). Mỗi ô gom các quyền lợi cùng nhóm; chỉ liệt kê thứ đã có thật trong app.
+            // 6 Bento benefit cards
             var groups = new (string Emoji, string Title, string[] Keys)[]
             {
                 ("♾️", "plus.group.unlimited", ["plus.benefit.habits", "plus.benefit.routineTimer"]),
@@ -84,83 +160,234 @@ public static class PaywallDialog
                 ("🎞", "plus.group.share", ["plus.benefit.share", "plus.benefit.moments"])
             };
             var benefits = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
-
-            for (var c = 0; c < 3; c++)
+            var benefitCols = isCompact ? 2 : 3;
+            for (var c = 0; c < benefitCols; c++)
             {
                 benefits.ColumnDefinitions.Add(new ColumnDefinition());
             }
 
-            benefits.RowDefinitions.Add(new RowDefinition());
-            benefits.RowDefinitions.Add(new RowDefinition());
+            var benefitRows = (int)Math.Ceiling(groups.Length / (double)benefitCols);
+            for (var r = 0; r < benefitRows; r++)
+            {
+                benefits.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
 
             for (var i = 0; i < groups.Length; i++)
             {
                 var (emoji, title, keys) = groups[i];
                 var tile = new StackPanel { Spacing = 4 };
-                tile.Children.Add(new TextBlock { Text = emoji, FontSize = 24 });
-                tile.Children.Add(new TextBlock { Text = Ui.T(title), Style = (Style)Application.Current.Resources["CardTitleTextStyle"], TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None });
+                tile.Children.Add(new TextBlock { Text = emoji, FontSize = 20 });
+                tile.Children.Add(new TextBlock
+                {
+                    Text = Ui.T(title),
+                    Style = ResStyle("CardTitleTextStyle"),
+                    FontSize = 14,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.None
+                });
 
                 foreach (var key in keys)
                 {
-                    tile.Children.Add(new TextBlock { Text = Ui.T(key), Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"], FontSize = 12, TextWrapping = TextWrapping.Wrap });
+                    tile.Children.Add(new TextBlock
+                    {
+                        Text = Ui.T(key),
+                        Style = ResStyle("BodySecondaryTextStyle"),
+                        FontSize = 12,
+                        LineHeight = 17,
+                        TextWrapping = TextWrapping.Wrap
+                    });
                 }
 
-                var border = new Border { Style = (Style)Application.Current.Resources["GlassCard"], Padding = new Thickness(14, 12, 14, 12), Child = tile };
+                var border = new Border
+                {
+                    Background = ResBrush("Surface1Brush"),
+                    BorderBrush = ResBrush("StrokeSubtleBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(13, 11, 13, 11),
+                    Child = tile
+                };
                 AutomationProperties.SetName(border, Ui.T(title) + ": " + string.Join(". ", keys.Select(Ui.T)));
-                Grid.SetColumn(border, i % 3);
-                Grid.SetRow(border, i / 3);
+                Grid.SetColumn(border, i % benefitCols);
+                Grid.SetRow(border, i / benefitCols);
                 benefits.Children.Add(border);
             }
 
             panel.Children.Add(benefits);
-            panel.Children.Add(new TextBlock { Text = "💜  " + Ui.T("plus.benefit.support"), Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"], TextWrapping = TextWrapping.Wrap });
 
-            // Ba gói, giá đầy đủ.
-            var plans = new Grid { ColumnSpacing = 10 };
+            // Free vs Studio PRO comparison table (#263753 card)
+            var compareCard = new Border
+            {
+                Background = ResBrush("Surface1Brush"),
+                BorderBrush = ResBrush("StrokeSubtleBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 12, 14, 12)
+            };
+            var compareStack = new StackPanel { Spacing = 6 };
+            compareStack.Children.Add(BuildCompareRow(Ui.T("plus.compare.feature"), Ui.T("plus.compare.free"), Ui.T("plus.compare.pro"), isHeader: true));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("plus.compare.habits"), Ui.T("plus.compare.habits.free"), Ui.T("plus.compare.habits.pro")));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("planner.title"), Ui.T("plus.compare.planner.free"), Ui.T("plus.compare.planner.pro")));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("plus.compare.widgets"), Ui.T("plus.compare.widgets.free"), Ui.T("plus.compare.widgets.pro")));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("plus.compare.focus"), Ui.T("plus.compare.focus.free"), Ui.T("plus.compare.focus.pro")));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("protocols.title"), Ui.T("plus.compare.protocols.free"), Ui.T("plus.compare.protocols.pro")));
+            compareStack.Children.Add(BuildCompareRow(Ui.T("plus.compare.ai"), Ui.T("plus.compare.ai.free"), Ui.T("plus.compare.ai.pro")));
+            compareCard.Child = compareStack;
+            panel.Children.Add(compareCard);
 
-            for (var i = 0; i < vm.Plans.Count; i++)
+            panel.Children.Add(new TextBlock
+            {
+                Text = "✦  " + Ui.T("plus.benefit.support"),
+                Style = ResStyle("BodySecondaryTextStyle"),
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            // Footer buttons declared before BuildPlanCard so buy can update close button text
+            var restoreBtn = new Button
+            {
+                Content = Ui.T("plus.restore"),
+                Style = ResStyle("MacSecondaryButtonStyle"),
+                MinHeight = 34,
+                Padding = new Thickness(14, 6, 14, 6)
+            };
+            AutomationProperties.SetName(restoreBtn, Ui.T("plus.restore"));
+
+            var closeBtn = new Button
+            {
+                Content = Ui.T("plus.close"),
+                Style = ResStyle("MacSecondaryButtonStyle"),
+                MinHeight = 34,
+                Padding = new Thickness(16, 6, 16, 6)
+            };
+            AutomationProperties.SetName(closeBtn, Ui.T("plus.close"));
+            closeBtn.Click += (_, _) => dialog.Hide();
+
+            // 3 Plan cards (#263753 tiles, #94F5D3 Teal CTA + #0B1722 ink)
+            var plans = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+            if (isCompact)
             {
                 plans.ColumnDefinitions.Add(new ColumnDefinition());
-                var card = BuildPlanCard(vm, vm.Plans[i], dialog, message);
-                Grid.SetColumn(card, i);
-                plans.Children.Add(card);
+                for (var i = 0; i < vm.Plans.Count; i++)
+                {
+                    plans.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    var card = BuildPlanCard(vm, vm.Plans[i], closeBtn, statusBanner);
+                    Grid.SetRow(card, i);
+                    plans.Children.Add(card);
+                }
+            }
+            else
+            {
+                for (var i = 0; i < vm.Plans.Count; i++)
+                {
+                    plans.ColumnDefinitions.Add(new ColumnDefinition());
+                    var card = BuildPlanCard(vm, vm.Plans[i], closeBtn, statusBanner);
+                    Grid.SetColumn(card, i);
+                    plans.Children.Add(card);
+                }
             }
 
             panel.Children.Add(plans);
 
             if (!vm.StoreAvailable)
             {
-                panel.Children.Add(new TextBlock { Text = Ui.T("plus.nostore"), TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["WarningBrush"] });
+                panel.Children.Add(SharedStates.StatusBanner(StatusKind.Info, Ui.T("plus.nostore")));
             }
             else if (!vm.HasStoreProducts)
             {
-                // Chưa có sản phẩm Plus trên Store: không hiện như đang bán.
-                panel.Children.Add(new TextBlock { Text = Ui.T("plus.soon"), TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["WarningBrush"] });
+                panel.Children.Add(SharedStates.StatusBanner(StatusKind.Info, Ui.T("plus.soon")));
             }
             else if (vm.PricesAreReference)
             {
-                panel.Children.Add(new TextBlock { Text = Ui.T("plus.reference"), TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"] });
+                panel.Children.Add(new TextBlock
+                {
+                    Text = Ui.T("plus.reference"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Style = ResStyle("BodySecondaryTextStyle"),
+                    FontSize = 12
+                });
             }
 
-            panel.Children.Add(message);
-            panel.Children.Add(new TextBlock { Text = Ui.T("plus.terms"), TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] });
-
-            dialog.SecondaryButtonClick += async (_, args) =>
+            panel.Children.Add(statusBanner);
+            panel.Children.Add(new TextBlock
             {
-                // Khôi phục không đóng hộp thoại để người dùng thấy kết quả.
-                args.Cancel = true;
-                var deferral = args.GetDeferral();
+                Text = Ui.T("plus.terms"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 11.5,
+                LineHeight = 16,
+                Foreground = ResBrush("TextMutedBrush")
+            });
+
+            restoreBtn.Click += async (_, _) =>
+            {
+                restoreBtn.IsEnabled = false;
+                SharedStates.UpdateStatusBanner(statusBanner, StatusKind.Loading, Ui.T("plus.restore") + "…");
+                statusBanner.Visibility = Visibility.Visible;
 
                 try
                 {
-                    await vm.RestoreAsync();
-                    Show(message, vm.MessageKey);
+                    var ok = await vm.RestoreAsync();
+                    ShowStatus(statusBanner, vm.MessageKey, ok);
                 }
                 finally
                 {
-                    deferral.Complete();
+                    restoreBtn.IsEnabled = true;
                 }
             };
+
+            var scrollBody = new ScrollViewer
+            {
+                Content = panel,
+                Padding = new Thickness(22, 4, 22, 16),
+                MaxHeight = Math.Clamp(viewportHeight - 210, 260, 560),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+
+            var footerActions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Children = { restoreBtn, closeBtn }
+            };
+
+            var footerBar = new Border
+            {
+                BorderBrush = ResBrush("StrokeSubtleBrush"),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF)),
+                CornerRadius = new CornerRadius(0, 0, 22, 22),
+                Padding = new Thickness(22, 12, 22, 12),
+                Child = footerActions
+            };
+
+            var sheetLayout = new Grid();
+            sheetLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            sheetLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            sheetLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            sheetLayout.Children.Add(headerGrid);
+            Grid.SetRow(scrollBody, 1);
+            sheetLayout.Children.Add(scrollBody);
+            Grid.SetRow(footerBar, 2);
+            sheetLayout.Children.Add(footerBar);
+
+            var sheet = new Border
+            {
+                Width = sheetWidth,
+                CornerRadius = new CornerRadius(22),
+                Background = ResBrush("DockGlassBrush"),
+                BorderBrush = ResBrush("GlassRimBrush"),
+                BorderThickness = new Thickness(1),
+                Translation = new Vector3(0, 0, 24),
+                Shadow = new ThemeShadow(),
+                Child = sheetLayout
+            };
+
+            dialog.Content = sheet;
+            dialog.Opened += (_, _) => closeBtn.DispatcherQueue?.TryEnqueue(() => closeBtn.Focus(FocusState.Programmatic));
 
             await dialog.ShowAsync();
             return vm.IsPlus;
@@ -168,10 +395,14 @@ public static class PaywallDialog
         finally
         {
             _open = false;
+            if (callerFocused is { IsLoaded: true } && callerFocused.XamlRoot == root)
+            {
+                callerFocused.DispatcherQueue?.TryEnqueue(() => callerFocused.Focus(FocusState.Programmatic));
+            }
         }
     }
 
-    private static Border BuildPlanCard(PaywallViewModel vm, PaywallPlan plan, ContentDialog dialog, TextBlock message)
+    private static Border BuildPlanCard(PaywallViewModel vm, PaywallPlan plan, Button closeBtn, Border statusBanner)
     {
         var (nameKey, periodKey) = plan.Plan switch
         {
@@ -180,30 +411,96 @@ public static class PaywallDialog
             _ => ("plus.plan.lifetime", "plus.once")
         };
 
-        var stack = new StackPanel { Spacing = 6 };
-        // Chữ trong thẻ giá tự xuống dòng và có khoảng dòng đủ cao: không cắt chân chữ ("mỗi năm") hay cắt ngang tên gói.
-        stack.Children.Add(new TextBlock { Text = Ui.T(nameKey), Style = (Style)Application.Current.Resources["CardTitleTextStyle"], TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None });
-        stack.Children.Add(new TextBlock { Text = plan.Price, FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
-        stack.Children.Add(new TextBlock { Text = Ui.T(periodKey), Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"], TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
+        var stack = new StackPanel { Spacing = 5 };
+        var titleRow = new Grid { ColumnSpacing = 6 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = Ui.T(nameKey),
+            Style = ResStyle("CardTitleTextStyle"),
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.None,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        if (plan.IsBestValue)
+        {
+            var bestBadge = new Border
+            {
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = ResBrush("AccentBrandBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "BEST",
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ResBrush("OnAccentBrush")
+                }
+            };
+            Grid.SetColumn(bestBadge, 1);
+            titleRow.Children.Add(bestBadge);
+        }
+
+        stack.Children.Add(titleRow);
+        stack.Children.Add(new TextBlock
+        {
+            Text = plan.Price,
+            FontFamily = ResFont("UiVariableFont"),
+            FontSize = 22,
+            FontWeight = FontWeights.Bold,
+            Foreground = ResBrush("TextPrimaryBrush"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = Ui.T(periodKey),
+            Style = ResStyle("BodySecondaryTextStyle"),
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18
+        });
 
         if (plan.SavePercent is { } save)
         {
-            stack.Children.Add(new TextBlock { Text = Ui.Loc.Format("plus.save", save), Foreground = (Brush)Application.Current.Resources["SuccessBrush"], FontSize = 12 });
+            stack.Children.Add(new TextBlock
+            {
+                Text = Ui.Loc.Format("plus.save", save),
+                Foreground = ResBrush("SuccessBrush"),
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12
+            });
         }
 
         if (plan.HasTrial)
         {
             // Ghi đúng số ngày dùng thử của từng gói theo Store (Tháng 7 ngày, Năm 30 ngày); không rõ thì chỉ ghi "có dùng thử".
             var trialText = plan.TrialDays is { } days ? Ui.Loc.Format("plus.trial.days", days) : Ui.T("plus.trial");
-            stack.Children.Add(new TextBlock { Text = trialText, Foreground = (Brush)Application.Current.Resources["AccentBrandBrush"], FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            stack.Children.Add(new TextBlock
+            {
+                Text = trialText,
+                Foreground = ResBrush("AccentBrandBrush"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap
+            });
         }
 
         var buy = new Button
         {
-            // Nút rộng hết thẻ, chữ tự xuống dòng, đệm ngang hẹp hơn: không còn "Chọn gói nà" khi thẻ gói Năm có thêm dòng.
-            Content = new TextBlock { Text = Ui.T("plus.buy"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
-            Style = (Style)Application.Current.Resources["GradientButtonStyle"],
-            Padding = new Thickness(12, 10, 12, 10),
+            // Keep TextBlock.Text == Ui.T("plus.buy") for SmokeRunner & high-contrast dark ink (#0B1722) on #94F5D3 Teal CTA.
+            Content = new TextBlock
+            {
+                Text = Ui.T("plus.buy"),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Foreground = ResBrush("OnAccentBrush")
+            },
+            Style = ResStyle("PrimaryCtaStyle"),
+            Padding = new Thickness(12, 9, 12, 9),
+            MinHeight = 38,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 6, 0, 0),
@@ -217,17 +514,19 @@ public static class PaywallDialog
             buy.IsEnabled = false;
             var hwnd = App.MainWindowInstance is { } window ? WinRT.Interop.WindowNative.GetWindowHandle(window) : IntPtr.Zero;
             var outcome = await vm.BuyAsync(plan.Plan, hwnd);
-            Show(message, vm.MessageKey);
+            ShowStatus(statusBanner, vm.MessageKey, outcome is PurchaseOutcome.Succeeded or PurchaseOutcome.AlreadyOwned);
 
             if (outcome is PurchaseOutcome.Succeeded or PurchaseOutcome.AlreadyOwned)
             {
-                dialog.CloseButtonText = Ui.T("celebrate.close");
+                closeBtn.Content = Ui.T("celebrate.close");
+                AutomationProperties.SetName(closeBtn, Ui.T("celebrate.close"));
             }
             else
             {
                 buy.IsEnabled = vm.CanBuy;
             }
         };
+
         var cardGrid = new Grid { RowSpacing = 12 };
         cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -238,20 +537,60 @@ public static class PaywallDialog
 
         return new Border
         {
-            Style = (Style)Application.Current.Resources["CardBorder"],
+            Background = ResBrush("Surface1Brush"),
+            CornerRadius = new CornerRadius(16),
             Padding = new Thickness(14),
             VerticalAlignment = VerticalAlignment.Stretch,
             Child = cardGrid,
-            BorderBrush = plan.IsBestValue ? (Brush)Application.Current.Resources["AccentGradientBrush"] : (Brush)Application.Current.Resources["StrokeSubtleBrush"],
+            BorderBrush = plan.IsBestValue ? ResBrush("AccentBrandBrush") : ResBrush("StrokeSubtleBrush"),
             BorderThickness = new Thickness(plan.IsBestValue ? 2 : 1)
         };
     }
 
-    private static void Show(TextBlock message, string? key)
+    private static void ShowStatus(Border banner, string? key, bool isSuccess)
     {
-        message.Visibility = key is null ? Visibility.Collapsed : Visibility.Visible;
-        message.Text = key is null ? string.Empty : Ui.T(key);
+        if (key is null)
+        {
+            banner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var kind = key switch
+        {
+            "plus.msg.thanks" or "plus.msg.restored" => StatusKind.Success,
+            "plus.msg.network" or "plus.msg.nostore" or "plus.msg.failed" => StatusKind.Error,
+            _ => isSuccess ? StatusKind.Success : StatusKind.Info
+        };
+        SharedStates.UpdateStatusBanner(banner, kind, Ui.T(key));
+        banner.Visibility = Visibility.Visible;
     }
+
+    private static Grid BuildCompareRow(string feature, string freeVal, string proVal, bool isHeader = false)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+
+        var weight = isHeader ? FontWeights.Bold : FontWeights.Normal;
+        var fontSize = isHeader ? 11.5 : 12.5;
+        var muted = ResBrush("TextSecondaryBrush");
+        var primary = ResBrush("TextPrimaryBrush");
+        var accent = ResBrush("AccentBrandBrush");
+
+        row.Children.Add(new TextBlock { Text = feature, FontSize = fontSize, FontWeight = weight, Foreground = isHeader ? muted : primary, TextWrapping = TextWrapping.Wrap });
+        var f = new TextBlock { Text = freeVal, FontSize = fontSize, FontWeight = weight, Foreground = muted, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        var p = new TextBlock { Text = proVal, FontSize = fontSize, FontWeight = FontWeights.SemiBold, Foreground = accent, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(f, 1);
+        Grid.SetColumn(p, 2);
+        row.Children.Add(f);
+        row.Children.Add(p);
+        return row;
+    }
+
+    private static Brush ResBrush(string key) => (Brush)Application.Current.Resources[key];
+    private static Style ResStyle(string key) => (Style)Application.Current.Resources[key];
+    private static FontFamily ResFont(string key) => (FontFamily)Application.Current.Resources[key];
 }
 
 /// <summary>Hộp chọn thói quen tiếp tục chạy sau khi hạ cấp (SPEC-V2-10 §5). Không xóa dữ liệu nào.</summary>
@@ -259,6 +598,7 @@ public static class ChooseRunningDialog
 {
     public static async Task ShowAsync(XamlRoot root)
     {
+        var callerFocused = FocusManager.GetFocusedElement(root) as Control;
         var plus = App.Host.Get<PlusService>();
         var limit = App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().MaxActiveHabits;
         var allowance = await plus.GetAllowanceAsync();
@@ -288,6 +628,7 @@ public static class ChooseRunningDialog
                 Content = $"{Ui.IconText(habit.Icon.Value)}  {habit.Name}",
                 IsChecked = allowance.Running.Contains(habit.Id)
             };
+            AutomationProperties.SetName(box, habit.Name);
             box.Click += (_, _) => Update();
             boxes.Add((box, habit.Id));
             list.Children.Add(box);
@@ -299,7 +640,7 @@ public static class ChooseRunningDialog
         panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 360 });
         Update();
 
-        var dialog = new ContentDialog
+        var dialog = StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.Loc.Format("plan.choose.title", limit),
@@ -307,11 +648,21 @@ public static class ChooseRunningDialog
             PrimaryButtonText = Ui.T("plan.choose.save"),
             CloseButtonText = Ui.T("plus.close"),
             DefaultButton = ContentDialogButton.Primary
-        };
+        });
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        try
         {
-            await plus.ChooseRunningAsync(boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Id));
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await plus.ChooseRunningAsync(boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Id));
+            }
+        }
+        finally
+        {
+            if (callerFocused is { IsLoaded: true } && callerFocused.XamlRoot == root)
+            {
+                callerFocused.DispatcherQueue?.TryEnqueue(() => callerFocused.Focus(FocusState.Programmatic));
+            }
         }
     }
 }

@@ -54,7 +54,7 @@ public static class SelfTest
 
             Require(model.Values.GetValueOrDefault(today) != before, "Widget không cập nhật sau khi check-in.");
 
-            // 2) Ghi từ kết nối khác (như app chính): widget phải thấy qua data_version.
+            // 2) Ghi từ kết nối khác (như app chính) + bắn IPC Named Pipe: widget phải cập nhật tức thì (<1s).
             var yesterday = today.AddDays(-1);
 
             using (var db = HabitGridV3.Open(dbPath))
@@ -65,8 +65,14 @@ public static class SelfTest
                 await logs.UpsertAsync(DayLogRules.Normalize(habit!, new DayLog { HabitId = habitId, Day = yesterday, Value = 1 }));
             }
 
-            await Task.Delay(4500);
-            Require(model.Values.ContainsKey(yesterday), "Ghi từ kết nối khác không hiện lên widget (làm mới theo data_version hỏng).");
+            using (var ipc = new HabitGrid.Platform.Ipc.HabitGridIpcChannel(Path.GetDirectoryName(dbPath)!))
+            {
+                var sent = await ipc.SendAsync(HabitGrid.Platform.Ipc.IpcMessageKinds.DataChanged);
+                Require(sent, "Gửi thông điệp DataChanged qua Named Pipe IPC thất bại.");
+            }
+
+            await Task.Delay(500);
+            Require(model.Values.ContainsKey(yesterday), "Ghi từ kết nối khác + IPC DataChanged không hiện lên widget.");
 
             // 3) Today List: hiển thị cùng số thói quen đến hạn.
             Require(controller.TodayList is { IsVisible: true }, "Widget Today List không hiển thị.");
@@ -85,6 +91,9 @@ public static class SelfTest
 
             await controller.RefreshAsync();
             controller.TodayList!.UpdateLayout();
+            var shotsDir = Path.Combine(Path.GetDirectoryName(dbPath)!, "shots");
+            Directory.CreateDirectory(shotsDir);
+            SaveShot(controller.TodayList!, Path.Combine(shotsDir, "today-list.png"));
             Note(dbPath, "v4 goal-of-day + quick-todo sync ok");
 
             // 4) Quick check-in: lọc không dấu rồi Enter check đúng thói quen đó.
@@ -244,8 +253,9 @@ public static class SelfTest
             Require(controller.Extras.Count == 0, "Hết Plus mà widget Plus vẫn hiện.");
             Note(dbPath, "extra widgets ok (hidden for Free, 3 shown for Plus, hidden again)");
 
-            // 6d) Một widget gộp (chế độ Hub): chỉ có đúng một cửa sổ; Free thấy Buddy + Hôm nay, Plus thêm Mục tiêu + lưới; bấm một việc thì check.
+            // 6d) Một widget gộp (chế độ Hub ở vị trí thả nổi): chỉ có đúng một cửa sổ; Free thấy Buddy + Hôm nay, Plus thêm Mục tiêu + lưới; bấm một việc thì check.
             await controller.Settings_SetPlusForTestAsync(true);
+            await controller.SetPlacementForTestAsync(HabitGrid.Core.Domain.Widgets.WidgetPlacementMode.KeepPosition);
             await controller.SetLayoutForTestAsync(HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Hub);
             await Task.Delay(1500);
             var hub = controller.Hub ?? throw new InvalidOperationException("Chế độ Hub không dựng widget gộp.");
@@ -280,7 +290,7 @@ public static class SelfTest
                     && (Math.Abs(hub.Width - HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandRestWidth) < 1 || Math.Abs(hub.Width - HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandDoneWidth) < 1),
                 $"Island ở trạng thái nghỉ phải cao {HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandRestHeight} và rộng {HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandRestWidth} (hoặc {HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandDoneWidth} khi xong hết), thực tế {hub.Width}x{hub.Height}.");
             Require(Math.Abs((hub.Left + (hub.Width / 2)) - (primaryWidth / 2)) < 3, $"Island phải nằm giữa mép trên (tâm {hub.Left + (hub.Width / 2)} so với {primaryWidth / 2}).");
-            Require(Math.Abs(hub.Top - (HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandTopGap / dpiScale)) < 1.5, $"Island phải cách mép trên 6 px, thực tế Top={hub.Top} (DPI {dpiScale}).");
+            Require(Math.Abs(hub.Top - (HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandTopGap / dpiScale)) < 1.5, $"Island phải cách mép trên {HabitGrid.Core.Domain.Widgets.WidgetLayout.IslandTopGap} px, thực tế Top={hub.Top} (DPI {dpiScale}).");
             SaveShot(hub, Path.Combine(shots, "hub-island-rest.png"));
 
             // Rê chuột: mức xem nhanh là danh sách rộng 340, nở quanh tâm và giữ cạnh trên; bấm: bảng 384 rộng nở xuống dưới.
@@ -384,8 +394,24 @@ public static class SelfTest
             Note(dbPath, "hub widget ok (single window, Free/Plus sections, expand, island top-center, back to separate)");
 
             // 7) Focus: phiên đếm ngược 1 phút tự kết thúc và được ghi vào nhật ký.
+            if (controller.FocusWindow is { } focusWin)
+            {
+                await focusWin.PresentAsync();
+                await Task.Delay(300);
+                focusWin.UpdateLayout();
+                SaveShot(focusWin, Path.Combine(shots, "focus-idle.png"));
+            }
+
             var before2 = (await controller.FocusService.HistoryAsync()).Count;
             await controller.Focus.StartAsync(HabitGrid.Core.Domain.Focus.FocusMode.Countdown, 1, null, keepHabit: false);
+            if (controller.FocusWindow is { } focusRunning)
+            {
+                await controller.Focus.TickAsync(DateTime.UtcNow.AddSeconds(18));
+                await Task.Delay(250);
+                focusRunning.UpdateLayout();
+                SaveShot(focusRunning, Path.Combine(shots, "focus-running.png"));
+            }
+
             await controller.Focus.TickAsync(DateTime.UtcNow.AddMinutes(1).AddSeconds(2));
             var after2 = (await controller.FocusService.HistoryAsync()).Count;
             Require(after2 == before2 + 1, "Phiên Focus hết giờ nhưng không được ghi.");

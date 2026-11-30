@@ -290,30 +290,30 @@ public class HabitEditorTests
     }
 
     [Fact]
-    public async Task FreePlan_AllowsFiveActiveHabits_SixthIsRejected_ArchivingFreesASlot()
+    public async Task FreePlan_AllowsMaxActiveHabits_NextIsRejected_ArchivingFreesASlot()
     {
         using var f = new AppFixture();
         var free = new FreeEntitlements();
 
-        for (var i = 1; i <= 5; i++)
+        for (var i = 1; i <= FreeEntitlements.FreeMaxActiveHabits; i++)
         {
             var editor = f.NewEditor(free);
             editor.Name = $"H{i}";
             (await editor.SaveAsync()).Succeeded.Should().BeTrue();
         }
 
-        var sixth = f.NewEditor(free);
-        sixth.Name = "H6";
-        var rejected = await sixth.SaveAsync();
+        var overLimit = f.NewEditor(free);
+        overLimit.Name = "H_Over";
+        var rejected = await overLimit.SaveAsync();
         rejected.Succeeded.Should().BeFalse();
         rejected.Errors.Select(e => e.Code).Should().Contain("limit.habits");
 
         var creation = new HabitCreationService(f.Habits, f.Days, free);
-        (await creation.CreateAsync(new HabitDraft("H6", HabitIcon.Default))).Errors
+        (await creation.CreateAsync(new HabitDraft("H_Over", HabitIcon.Default))).Errors
             .Select(e => e.Code).Should().Contain("limit.habits");
 
         await f.Habits.ArchiveAsync((await f.Habits.GetAllActiveAsync())[0].Id);
-        (await sixth.SaveAsync()).Succeeded.Should().BeTrue();
+        (await overLimit.SaveAsync()).Succeeded.Should().BeTrue();
     }
 
     [Fact]

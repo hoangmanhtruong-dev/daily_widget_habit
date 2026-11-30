@@ -80,5 +80,17 @@ public sealed class V3Fixture : IDisposable
 
     public long OutboxCount => Scalar("SELECT COUNT(*) FROM sync_outbox;");
 
+    public static IDisposable WithSyncOutboxEnabled()
+    {
+        var previous = RepositoryBase.EnableSyncOutbox;
+        RepositoryBase.EnableSyncOutbox = true;
+        return new OutboxScope(previous);
+    }
+
+    private sealed class OutboxScope(bool previous) : IDisposable
+    {
+        public void Dispose() => RepositoryBase.EnableSyncOutbox = previous;
+    }
+
     public void Dispose() => Database.Dispose();
 }

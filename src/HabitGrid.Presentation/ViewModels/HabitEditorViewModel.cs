@@ -1,6 +1,9 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.Monetization;
+using HabitGrid.Core.Domain.Phases;
+using HabitGrid.Core.Domain.Substeps;
 using HabitGrid.Presentation.Services;
 using DayOfWeekMask = HabitGrid.Core.Models.DayOfWeekMask;
 using DayOfWeekMaskExtensions = HabitGrid.Core.Models.DayOfWeekMaskExtensions;
@@ -137,16 +140,29 @@ public sealed partial class HabitEditorViewModel : ObservableObject
     [ObservableProperty]
     private Guid? _areaId;
 
+    [ObservableProperty]
+    private bool _isDiscreet;
+
     /// <summary>Các tag, phân cách bằng dấu phẩy.</summary>
     [ObservableProperty]
     private string _tagsText = string.Empty;
 
     public ObservableCollection<ReminderEdit> Reminders { get; } = [];
 
-    /// <summary>Loại có mục tiêu số (đếm, thời lượng).</summary>
-    public bool HasNumericTarget => Kind is HabitKind.Count or HabitKind.Duration;
+    public ObservableCollection<HabitSubstep> Substeps { get; } = [];
+
+    public ObservableCollection<HabitPhase> Phases { get; } = [];
+
+    /// <summary>Loại có mục tiêu số (đếm, thời lượng, hai chiều).</summary>
+    public bool HasNumericTarget => Kind is HabitKind.Count or HabitKind.Duration or HabitKind.Dual;
 
     public bool CanAddReminder => Reminders.Count < _entitlements.MaxRemindersPerHabit;
+
+    public bool CanAddSubstep => Substeps.Count < _entitlements.MaxSubstepsPerHabit;
+
+    public bool CanUsePhases => _entitlements is LiveEntitlements live
+        ? live.IsPlus
+        : _entitlements.MaxActiveHabits == int.MaxValue;
 
     partial void OnKindChanged(HabitKind value)
     {
@@ -156,8 +172,8 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         Target = value switch
         {
             HabitKind.Duration when Target <= 1 => 20,
-            HabitKind.Count when Target <= 0 => 1,
-            HabitKind.Boolean or HabitKind.Quit or HabitKind.Dual => 1,
+            HabitKind.Count or HabitKind.Dual when Target <= 0 => 1,
+            HabitKind.Boolean or HabitKind.Quit => 1,
             _ => Target
         };
     }
@@ -186,6 +202,7 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         AllowFreeze = habit.AllowFreeze;
         SkipWeekends = habit.SkipWeekends;
         AreaId = habit.AreaId;
+        IsDiscreet = habit.IsDiscreet;
         TagsText = string.Join(", ", habit.Tags);
 
         switch (habit.Frequency)
@@ -217,7 +234,20 @@ public sealed partial class HabitEditorViewModel : ObservableObject
             Reminders.Add(new ReminderEdit(reminder));
         }
 
+        Substeps.Clear();
+        foreach (var substep in habit.Substeps.OrderBy(s => s.SortOrder))
+        {
+            Substeps.Add(substep);
+        }
+
+        Phases.Clear();
+        foreach (var phase in habit.Phases.OrderBy(p => p.Order))
+        {
+            Phases.Add(phase);
+        }
+
         OnPropertyChanged(nameof(CanAddReminder));
+        OnPropertyChanged(nameof(CanAddSubstep));
     }
 
     public HabitFrequency BuildFrequency() => FrequencyType switch
@@ -238,7 +268,7 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         habit.ColorHue = ColorHue;
         habit.Kind = Kind;
         habit.Target = new HabitTarget(
-            Kind is HabitKind.Boolean or HabitKind.Quit or HabitKind.Dual ? 1 : Target,
+            Kind is HabitKind.Boolean or HabitKind.Quit ? 1 : Math.Max(1, Target),
             string.IsNullOrWhiteSpace(Unit) ? null : Unit.Trim());
         habit.Frequency = BuildFrequency();
         habit.TimeOfDay = TimeOfDay;
@@ -248,7 +278,15 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         habit.AllowFreeze = AllowFreeze;
         habit.SkipWeekends = SkipWeekends;
         habit.AreaId = AreaId;
+        habit.IsDiscreet = IsDiscreet;
         habit.Reminders = Reminders.Select(r => r.ToReminder()).ToList();
+        habit.Substeps = Substeps
+            .Take(_entitlements.MaxSubstepsPerHabit)
+            .Select((s, i) => s with { SortOrder = i })
+            .ToList();
+        habit.Phases = CanUsePhases
+            ? Phases.Select((p, i) => p with { Order = i }).ToList()
+            : [];
         habit.Tags = TagsText
             .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -277,6 +315,9 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         AllowFreeze = source.AllowFreeze,
         SkipWeekends = source.SkipWeekends,
         AreaId = source.AreaId,
+        IsDiscreet = source.IsDiscreet,
+        Substeps = source.Substeps.ToList(),
+        Phases = source.Phases.ToList(),
         RoutineId = source.RoutineId,
         RoutineOrder = source.RoutineOrder,
         Tags = source.Tags.ToList(),
@@ -321,6 +362,51 @@ public sealed partial class HabitEditorViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CanAddReminder));
         }
+    }
+
+    // ------------------------------------------------------------------ bước con (Substeps) & giai đoạn (Phases)
+
+    public HabitSubstep? AddSubstep(string title)
+    {
+        if (!CanAddSubstep || !HabitSubstepRules.IsValidTitle(title))
+        {
+            return null;
+        }
+
+        var substep = new HabitSubstep(Guid.CreateVersion7(), title.Trim(), Substeps.Count);
+        Substeps.Add(substep);
+        OnPropertyChanged(nameof(CanAddSubstep));
+        return substep;
+    }
+
+    public void RemoveSubstep(HabitSubstep substep)
+    {
+        if (Substeps.Remove(substep))
+        {
+            OnPropertyChanged(nameof(CanAddSubstep));
+        }
+    }
+
+    public HabitPhase? AddPhase(string label, int targetValue, string? unit = null, int durationDays = 14)
+    {
+        if (!CanUsePhases || string.IsNullOrWhiteSpace(label) || targetValue < 1)
+        {
+            return null;
+        }
+
+        var phase = new HabitPhase(
+            Phases.Count,
+            label.Trim(),
+            targetValue,
+            string.IsNullOrWhiteSpace(unit) ? null : unit.Trim(),
+            Math.Max(1, durationDays));
+        Phases.Add(phase);
+        return phase;
+    }
+
+    public void RemovePhase(HabitPhase phase)
+    {
+        Phases.Remove(phase);
     }
 
     /// <summary>Bật/tắt một ngày trong tuần của tần suất "các thứ cố định".</summary>

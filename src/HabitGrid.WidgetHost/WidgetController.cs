@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -8,16 +9,17 @@ using HabitGrid.Core.Services;
 using HabitGrid.Data;
 using HabitGrid.Data.V3;
 using HabitGrid.Platform.Desktop;
+using HabitGrid.Platform.Ipc;
+using HabitGrid.Platform.Security;
 using HabitGrid.Presentation.Services;
 using HabitGrid.UI.Widgets;
-using Microsoft.Data.Sqlite;
 using V1 = HabitGrid.Core.Models;
 
 namespace HabitGrid.WidgetHost;
 
 /// <summary>
-/// Quản lý các widget ghim desktop: đọc CSDL v3, dựng/làm mới cửa sổ, ghi check-in qua cùng repository với app chính.
-/// Làm mới khi CSDL đổi (PRAGMA data_version, kể cả do tiến trình khác ghi) và khi qua ngày logic.
+/// Quản lý các widget ghim desktop: đọc CSDL v6, dựng/làm mới cửa sổ, ghi check-in qua cùng repository với app chính.
+/// Nhận tín hiệu tức thì (<10ms) qua Named Pipe IPC (<see cref="HabitGridIpcChannel"/>) và chạy timer 60s thuần RAM khi nghỉ.
 /// </summary>
 public sealed partial class WidgetController : IDisposable
 {
@@ -28,17 +30,25 @@ public sealed partial class WidgetController : IDisposable
     private readonly DayLogRepository _logs;
     private readonly SettingsStore _settings;
     private readonly CheckInService _checkIn;
+    private readonly DynamicDayProvider _dayProvider = new();
     private readonly IScreenProvider _screen = new WindowsScreenProvider();
     private readonly DesktopHostService _desktop;
     private readonly PaletteGenerator _palette = new();
     private readonly Dictionary<Guid, (WidgetWindow Window, WidgetViewModel Model)> _widgets = [];
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly SqliteConnection _watch;
-    private long _dataVersion = -1;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private HabitGridIpcChannel? _ipcServer;
+    private HabitGridIpcChannel? _winUiIpcClient;
+    private DpapiIntegrityStore? _integrity;
+    private Dispatcher? _dispatcher;
     private DateOnly _today;
     private bool _refreshing;
     private bool _visible = true;
+    private bool _discreet;
+    private bool _appliedDiscreet;
+    private TimeOfDay _lastTimeOfDaySlot = TimeOfDayWidgetWindow.SlotFor(DateTime.Now);
     private readonly QuickCheckInModel _quick;
+    private readonly WidgetAudio _audio;
+    private readonly CornerToastManager _cornerToasts = new();
     private TodayListWindow? _todayList;
     private HotKey? _hotKey;
     private HotKey? _focusHotKey;
@@ -48,7 +58,6 @@ public sealed partial class WidgetController : IDisposable
     private bool _replaceRequested;
     private bool _needsRepin;
     private int _pinRetries;
-    private int _pollCount;
     private DateTime _rebuildNotBefore = DateTime.MinValue;
 
     public WidgetController(HabitGridDatabase database)
@@ -61,16 +70,86 @@ public sealed partial class WidgetController : IDisposable
         _settings = new SettingsStore(database);
         _checkIn = new CheckInService(_logs, _settings);
         _quick = new QuickCheckInModel(_habits, _logs, settings: _settings, quickTodos: new QuickTodoRepository(database, clock, bus));
+        _audio = new WidgetAudio(_settings);
         _desktop = new DesktopHostService(_screen);
-        _watch = database.OpenConnection();
-        _timer.Tick += async (_, _) => await PollAsync();
+        _timer.Tick += async (_, _) => await OnMinuteTickAsync();
 
         Toasts = new ToastScheduler(_habits, _logs, _settings);
-        var focusService = new FocusService(_habits, _logs, new FocusRepository(database, clock, bus), new DayProvider(TimeSpan.Zero), _settings);
+        var focusService = new FocusService(_habits, _logs, new FocusRepository(database, clock, bus), _dayProvider, _settings);
         FocusService = focusService;
         Focus = new FocusController(focusService, _settings);
-        Focus.Completed += async (_, _) => await RefreshAsync();
+        Focus.Completed += async (_, _) =>
+        {
+            _audio.Play(SoundCueKind.Celebrate);
+            await RefreshAsync();
+            _ = NotifyWinUiAsync(IpcMessageKinds.DataChanged);
+        };
     }
+
+    private string EffectiveDataDir => !string.IsNullOrWhiteSpace(DataDir)
+        ? DataDir!
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HabitGrid");
+
+    private DpapiIntegrityStore IntegrityStore => _integrity ??= new DpapiIntegrityStore(EffectiveDataDir);
+
+    /// <summary>Gọi khi App chính gửi lệnh <see cref="IpcMessageKinds.ShutdownForErase"/> để giải phóng khóa SQLite.</summary>
+    public Action? ShutdownRequested { get; init; }
+
+    /// <summary>Trạng thái Discreet Mode hiện tại (ẩn tên thói quen nhạy cảm trên màn hình nền).</summary>
+    public bool IsDiscreet => _discreet;
+
+    /// <summary>Áp dụng ngay chế độ chỉnh sửa (kéo thả) cho toàn bộ widget mà không cần chờ timer.</summary>
+    public void ApplyEditMode(bool edit)
+    {
+        _editApplied = edit;
+
+        foreach (var (window, _) in _widgets.Values)
+        {
+            window.SetEditMode(edit);
+        }
+
+        if (_todayList is not null)
+        {
+            _todayList.EditMode = edit;
+        }
+
+        if (_momentWidget is not null)
+        {
+            _momentWidget.EditMode = edit;
+        }
+
+        foreach (var extra in _extras.Values)
+        {
+            extra.EditMode = edit;
+        }
+
+        if (_timeOfDayWidget is not null)
+        {
+            _timeOfDayWidget.EditMode = edit;
+        }
+
+        if (_momentumWidget is not null)
+        {
+            _momentumWidget.EditMode = edit;
+        }
+
+        if (_hub is not null)
+        {
+            _hub.EditMode = edit;
+        }
+    }
+
+    /// <summary>Bật/tắt nhanh chế độ Kín đáo từ khay hệ thống, lưu CSDL và báo sang App chính qua IPC.</summary>
+    public async Task ToggleDiscreetModeAsync()
+    {
+        _discreet = !_discreet;
+        await _settings.SetAsync(SettingKeys.DiscreetMode, _discreet ? "1" : "0");
+        await RefreshAsync();
+        _ = NotifyWinUiAsync(IpcMessageKinds.DiscreetChanged, _discreet ? "1" : "0");
+    }
+
+    private Task NotifyWinUiAsync(string kind, string? payload = null) =>
+        _winUiIpcClient?.SendAsync(kind, payload) ?? Task.CompletedTask;
 
     /// <summary>Lịch toast nhắc nhở (SPEC-V2-09 §1).</summary>
     public ToastScheduler Toasts { get; }
@@ -108,6 +187,8 @@ public sealed partial class WidgetController : IDisposable
 
     public async Task StartAsync()
     {
+        _dispatcher = Dispatcher.CurrentDispatcher;
+
         if (!HostText.LockedForShots)
         {
             var savedLang = await _settings.GetAsync(HabitGrid.Core.Domain.SettingKeys.Language);
@@ -116,6 +197,12 @@ public sealed partial class WidgetController : IDisposable
                 HostText.SetLanguage(savedLang);
             }
         }
+
+        await ReloadDayStartHourAsync();
+        _discreet = await _settings.GetAsync(SettingKeys.DiscreetMode) == "1";
+        _appliedDiscreet = _discreet;
+
+        await _audio.ReloadAsync();
 
         await ApplyPlacementAsync(initial: true);
         await ApplyLayoutModeAsync(initial: true);
@@ -132,8 +219,20 @@ public sealed partial class WidgetController : IDisposable
             // Explorer vừa dựng lại WorkerW; chờ vài giây cho xong rồi dựng lại toàn bộ widget (cái cũ đã bị hủy cùng WorkerW).
             _rebuildRequested = true;
             _rebuildNotBefore = DateTime.UtcNow.AddSeconds(2);
+            _ = _dispatcher?.InvokeAsync(async () =>
+            {
+                await Task.Delay(2100);
+                if (_rebuildRequested)
+                {
+                    await RebuildAllAsync();
+                }
+            });
         };
-        _shell.DisplayChanged += (_, _) => _replaceRequested = true;
+        _shell.DisplayChanged += (_, _) =>
+        {
+            _replaceRequested = true;
+            _ = _dispatcher?.InvokeAsync(ReplaceAllAsync);
+        };
         await ApplyAutoStartAsync();
 
         await Focus.LoadAsync();
@@ -151,9 +250,107 @@ public sealed partial class WidgetController : IDisposable
         await SyncMomentWidgetAsync();
         await SyncExtraWidgetsAsync();
 
-        _dataVersion = ReadDataVersion();
+        // Kênh Named Pipe IPC nhận lệnh tức thì (<10ms) từ HabitGrid.WinUI, thay thế polling SQLite 2 giây.
+        _ipcServer = new HabitGridIpcChannel(EffectiveDataDir);
+        _ipcServer.StartListening(OnIpcMessage);
+        _winUiIpcClient = new HabitGridIpcChannel(EffectiveDataDir + "|winui");
+
         _timer.Start();
         StartFullscreenWatch();
+    }
+
+    private async Task ReloadDayStartHourAsync(string? overridePayload = null)
+    {
+        var raw = !string.IsNullOrWhiteSpace(overridePayload)
+            ? overridePayload
+            : await _settings.GetAsync(SettingKeys.DayStartHour);
+        var hour = int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
+        _dayProvider.UpdateDayStartHour(hour);
+    }
+
+    private void OnIpcMessage(IpcMessage message)
+    {
+        var dispatcher = _dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        _ = dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await HandleIpcMessageAsync(message);
+            }
+            catch (Exception ex)
+            {
+                HostLog.Error($"IPC handle failed ({message.Kind})", ex);
+            }
+        });
+    }
+
+    private async Task HandleIpcMessageAsync(IpcMessage message)
+    {
+        switch (message.Kind)
+        {
+            case IpcMessageKinds.DataChanged:
+                await RefreshAsync();
+                break;
+
+            case IpcMessageKinds.FocusSync:
+                if (!string.IsNullOrWhiteSpace(message.Payload))
+                {
+                    await ExecuteHostCommandAsync(message.Payload);
+                }
+                else
+                {
+                    await ProcessHostCommandAsync();
+                    await Focus.LoadAsync();
+                }
+
+                await RefreshAsync();
+                break;
+
+            case IpcMessageKinds.ThemeOrLanguageChanged:
+                await ApplyAutoStartAsync();
+                await ApplyHotKeysAsync();
+                await ApplyPlacementAsync(initial: false);
+                await ApplyLayoutModeAsync(initial: false);
+                await ApplyPinChoiceAsync(initial: false);
+                await ApplyGlassAsync(initial: false);
+                await RefreshAsync();
+                break;
+
+            case IpcMessageKinds.DayStartChanged:
+                await ReloadDayStartHourAsync(message.Payload);
+                await RefreshAsync();
+                break;
+
+            case IpcMessageKinds.DiscreetChanged:
+                _discreet = !string.IsNullOrWhiteSpace(message.Payload)
+                    ? message.Payload == "1"
+                    : await _settings.GetAsync(SettingKeys.DiscreetMode) == "1";
+                await RefreshAsync();
+                break;
+
+            case IpcMessageKinds.ReminderToast:
+                if (!string.IsNullOrWhiteSpace(message.Payload))
+                {
+                    var payload = System.Text.Json.JsonSerializer.Deserialize<ReminderToastPayload>(message.Payload);
+                    if (payload is not null)
+                    {
+                        ShowCornerToast(payload);
+                    }
+                }
+                break;
+
+            case IpcMessageKinds.ShutdownForErase:
+                HostLog.Info("Received ShutdownForErase IPC; shutting down cleanly.");
+                ShutdownRequested?.Invoke();
+                break;
+        }
     }
 
     /// <summary>Giả lập Explorer khởi động lại (tự kiểm tra trên CI): coi như nhận được TaskbarCreated.</summary>
@@ -363,9 +560,12 @@ public sealed partial class WidgetController : IDisposable
     {
         _timer.Stop();
         _fullscreenTimer.Stop();
+        _ipcServer?.Dispose();
+        _winUiIpcClient?.Dispose();
         _shell?.Dispose();
         _hotKey?.Dispose();
         _focusHotKey?.Dispose();
+        _cornerToasts.Dispose();
         Focus.Dispose();
         FocusWindow?.Close();
         _todayList?.Close();
@@ -379,7 +579,6 @@ public sealed partial class WidgetController : IDisposable
         }
 
         _widgets.Clear();
-        _watch.Dispose();
     }
 
     /// <summary>Gọi khi cần làm mới ngay (sau check-in, sau khi thức dậy từ sleep).</summary>
@@ -394,11 +593,16 @@ public sealed partial class WidgetController : IDisposable
 
         try
         {
+            await ReloadDayStartHourAsync();
+            _discreet = await _settings.GetAsync(SettingKeys.DiscreetMode) == "1";
+            var discreetChanged = _discreet != _appliedDiscreet;
+            _appliedDiscreet = _discreet;
+
             var today = CurrentDay();
             var dayChanged = today != _today;
             _today = today;
 
-            // Free: một widget lưới; Plus: tối đa ba (WidgetRules).
+            // Free: một widget lưới; Pro: tối đa ba (WidgetRules).
             // Chế độ Hub không có widget lưới riêng.
             var maxGrids = LayoutMode == HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Hub ? 0 : HabitGrid.Core.Domain.Widgets.WidgetRules.MaxGrids(await IsPlusAsync());
             var habits = (await _habits.GetAllActiveAsync())
@@ -414,20 +618,49 @@ public sealed partial class WidgetController : IDisposable
             }
 
             var dark = IsSystemDark();
+            _cornerToasts.ApplyTheme(dark);
+            await _audio.ReloadAsync();
+            if (!HostText.LockedForShots)
+            {
+                var savedLang = await _settings.GetAsync(SettingKeys.Language);
+                if (!string.IsNullOrWhiteSpace(savedLang))
+                {
+                    HostText.SetLanguage(savedLang);
+                }
+            }
+
             await _quick.LoadAsync(today);
-            _todayList?.ApplyTheme(dark);
-            QuickWindow?.ApplyTheme(dark);
-            QuickWindow?.Refresh();
+            if (_todayList is not null)
+            {
+                var buddyData = await Data().BuddyAsync();
+                _todayList.CurrentStreak = buddyData.Streak;
+                _todayList.GlobalDiscreet = _discreet;
+                _todayList.ApplyTheme(dark);
+            }
+
+            FocusWindow?.ApplyTheme(dark);
+            if (QuickWindow is not null)
+            {
+                QuickWindow.GlobalDiscreet = _discreet;
+                QuickWindow.ApplyTheme(dark);
+                QuickWindow.Refresh();
+            }
+
+            // Truy vấn theo lô thay cho vòng lặp N+1 GetAllForHabitAsync.
+            var habitIds = habits.Select(h => h.Id).ToList();
+            var logsByHabit = habitIds.Count > 0
+                ? await _logs.GetRangeForHabitsAsync(habitIds, today.AddDays(-370), today)
+                : new Dictionary<Guid, IReadOnlyList<DayLog>>();
 
             for (var index = 0; index < habits.Count; index++)
             {
                 var habit = habits[index];
-                var logs = await _logs.GetAllForHabitAsync(habit.Id);
+                var logs = logsByHabit.TryGetValue(habit.Id, out var list) ? list : [];
                 var values = WidgetMapper.ToValues(habit, logs);
 
                 if (_widgets.TryGetValue(habit.Id, out var existing))
                 {
-                    if (!dayChanged)
+                    if (!dayChanged && !discreetChanged)
                     {
                         existing.Model.UpdateValues(values);
                         continue;
@@ -442,7 +675,8 @@ public sealed partial class WidgetController : IDisposable
             // Dữ liệu đổi (check-in, sửa thói quen, qua ngày): lập lại lịch nhắc; xong trước giờ nhắc thì toast bị gỡ.
             await Toasts.ReplanAsync(DateTime.Now);
 
-            // Check-in/đổi dữ liệu: widget Plus cũng phải cập nhật ngay.
+            // Check-in/đổi dữ liệu: widget Pro & Moments cũng phải cập nhật ngay.
+            await SyncMomentWidgetAsync();
             await SyncExtraWidgetsAsync();
         }
         finally
@@ -451,9 +685,12 @@ public sealed partial class WidgetController : IDisposable
         }
     }
 
-    /// <summary>Thao tác từ Today List/Quick check-in: delta 0 = bật-tắt/đếm +1, khác 0 = tăng/giảm.</summary>
+    /// <summary>Thao tác từ Today List/Quick check-in/Hub: delta 0 = bật-tắt/đếm +1, khác 0 = tăng/giảm.</summary>
     public async Task ActAsync(QuickItem item, int delta)
     {
+        var wasAllDone = _quick.DueCount > 0 && _quick.DoneCount == _quick.DueCount;
+        var wasDone = item.IsDone;
+
         if (delta == 0)
         {
             await _quick.ToggleAsync(item);
@@ -464,6 +701,25 @@ public sealed partial class WidgetController : IDisposable
         }
 
         await RefreshAsync();
+        _ = NotifyWinUiAsync(IpcMessageKinds.DataChanged);
+
+        var nowAllDone = _quick.DueCount > 0 && _quick.DoneCount == _quick.DueCount;
+        if (!wasAllDone && nowAllDone)
+        {
+            _audio.Play(SoundCueKind.Celebrate);
+        }
+        else if (delta < 0 || (delta == 0 && wasDone && !item.IsNumeric))
+        {
+            _audio.Play(SoundCueKind.Pop);
+        }
+        else if (item.IsNumeric)
+        {
+            _audio.Play(SoundCueKind.Increment);
+        }
+        else
+        {
+            _audio.Play(SoundCueKind.CheckIn);
+        }
     }
 
     private async Task CreateTodayListAsync()
@@ -586,6 +842,7 @@ public sealed partial class WidgetController : IDisposable
         if (await Toasts.HandleAsync(args, OpenMainApp))
         {
             await RefreshAsync();
+        _ = NotifyWinUiAsync(IpcMessageKinds.DataChanged);
         }
     }
 
@@ -601,7 +858,7 @@ public sealed partial class WidgetController : IDisposable
         }
     }
 
-    /// <summary>Lệnh từ app chính qua bảng settings (đơn giản, không cần named pipe): đọc rồi xóa.</summary>
+    /// <summary>Lệnh dự phòng từ bảng settings (tương thích ngược): đọc rồi xóa.</summary>
     private async Task ProcessHostCommandAsync()
     {
         var command = await _settings.GetAsync(ReminderSettingsStore.HostCommandKey);
@@ -612,6 +869,11 @@ public sealed partial class WidgetController : IDisposable
         }
 
         await _settings.RemoveAsync(ReminderSettingsStore.HostCommandKey);
+        await ExecuteHostCommandAsync(command);
+    }
+
+    private async Task ExecuteHostCommandAsync(string command)
+    {
         var parts = command.Split('|');
 
         switch (parts[0])
@@ -660,12 +922,13 @@ public sealed partial class WidgetController : IDisposable
     {
         await _checkIn.ToggleAsync(habitId, day);
         await RefreshAsync();
+        _ = NotifyWinUiAsync(IpcMessageKinds.DataChanged);
     }
 
     private async Task CreateAsync(Habit habit, Dictionary<DateOnly, int> values, bool dark, int index)
     {
         var shades = _palette.GenerateFromHex(habit.ColorHue, dark);
-        var model = new WidgetViewModel(WidgetMapper.ToWidgetHabit(habit), values, shades, _today, V1.WidgetSize.Small, dark);
+        var model = new WidgetViewModel(WidgetMapper.ToWidgetHabit(habit, _discreet), values, shades, _today, V1.WidgetSize.Small, dark);
         var window = new WidgetWindow(_screen);
 
         window.Bind(model);
@@ -701,44 +964,20 @@ public sealed partial class WidgetController : IDisposable
 
     private static string PositionKey(Guid id) => "widget.pos." + id.ToString("N");
 
-    private async Task PollAsync()
+    /// <summary>
+    /// Nhịp 60 giây thuần RAM (0 truy vấn SQLite khi nghỉ): chỉ kiểm tra mốc chuyển ngày logic,
+    /// khung giờ Time-of-Day, nhắc nhở đã lên lịch trên RAM, sức khỏe handle WorkerW và vị trí Island.
+    /// </summary>
+    private async Task OnMinuteTickAsync()
     {
         try
         {
             if (EditMode?.Invoke() is { } edit && edit != _editApplied)
             {
-                _editApplied = edit;
-
-                foreach (var (window, _) in _widgets.Values)
-                {
-                    window.SetEditMode(edit);
-                }
-
-                if (_todayList is not null)
-                {
-                    _todayList.EditMode = edit;
-                }
-
-                if (_momentWidget is not null)
-                {
-                    _momentWidget.EditMode = edit;
-                }
-
-                foreach (var extra in _extras.Values)
-                {
-                    extra.EditMode = edit;
-                }
-
-                if (_hub is not null)
-                {
-                    _hub.EditMode = edit;
-                }
+                ApplyEditMode(edit);
             }
 
-            _pollCount++;
-
-            // Explorer khởi động lại: widget (con của WorkerW cũ) đã bị hủy → dựng lại. Cũng bắt trường hợp
-            // không nhận được TaskbarCreated bằng cách kiểm tra handle còn sống.
+            // Explorer khởi động lại: kiểm tra handle trên RAM (Win32 IsWindow, 0 truy vấn SQLite).
             var (alive, total) = WindowHealth();
 
             if ((_rebuildRequested && DateTime.UtcNow >= _rebuildNotBefore) || alive < total)
@@ -759,30 +998,18 @@ public sealed partial class WidgetController : IDisposable
                 await ReplaceAllAsync();
             }
 
-            // Cài đặt chạy cùng Windows có thể đổi từ app chính: kiểm tra mỗi ~30 giây.
-            if (_pollCount % 15 == 0)
-            {
-                await ApplyAutoStartAsync();
-                await ApplyHotKeysAsync();
-                await ApplyLayoutModeAsync(initial: false);
-                await ApplyGlassAsync(initial: false);
-                await SyncMomentWidgetAsync();
-                await SyncExtraWidgetsAsync();
-            }
-
-            // Đổi vị trí (giữa mép trên) trong Cài đặt phải có hiệu lực trong vài giây, không đợi nhịp 30 giây.
-            await ApplyPlacementAsync(initial: false);
-            await ApplyPinChoiceAsync(initial: false);
             await EnsureIslandPositionAsync();
             await ShowDueIslandRemindersAsync(DateTime.Now);
 
-            await ProcessHostCommandAsync();
-
-            var version = ReadDataVersion();
-
-            if (version != _dataVersion || CurrentDay() != _today)
+            var nowSlot = TimeOfDayWidgetWindow.SlotFor(DateTime.Now);
+            if (nowSlot != _lastTimeOfDaySlot)
             {
-                _dataVersion = version;
+                _lastTimeOfDaySlot = nowSlot;
+                _timeOfDayWidget?.Update(_quick.Items);
+            }
+
+            if (CurrentDay() != _today)
+            {
                 await RefreshAsync();
             }
         }
@@ -792,14 +1019,7 @@ public sealed partial class WidgetController : IDisposable
         }
     }
 
-    private long ReadDataVersion()
-    {
-        using var command = _watch.CreateCommand();
-        command.CommandText = "PRAGMA data_version";
-        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
-    }
-
-    private static DateOnly CurrentDay() => new DayProvider(TimeSpan.Zero).GetToday();
+    private DateOnly CurrentDay() => _dayProvider.GetToday();
 
     private static bool IsSystemDark()
     {

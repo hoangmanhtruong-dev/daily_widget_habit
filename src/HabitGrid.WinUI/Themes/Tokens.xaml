@@ -3,113 +3,221 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!--
-        Token "Glow 2" (docs/v2/03-UI-REBUILD-GLOW2.md §4, §8).
-        Các brush dưới đây là ĐỐI TƯỢNG DUY NHẤT; ThemeService đổi màu của chính chúng lúc chạy,
-        nên đổi theme có hiệu lực ngay cả với tham chiếu StaticResource, không cần khởi động lại.
-        Giá trị mặc định = Candy Bento (tối).
+        HabitGrid 6.0 — Graphite Teal & Warm Paper Visual Tokens.
+        Each brush below is a single shared instance mutated in-place by ThemeService,
+        so switching themes or Light/Dark mode updates all StaticResource references immediately.
+        Default = Graphite Teal Dark (#141E35 canvas, #263753 surface, #354666 elevated/dock, #94F5D3 -> #2DD4BF accent).
     -->
 
-    <SolidColorBrush x:Key="CanvasBrush" Color="#0E0E14" />
-    <SolidColorBrush x:Key="SurfaceBrush" Color="#14FFFFFF" />
-    <SolidColorBrush x:Key="Surface2Brush" Color="#1F1F2B" />
-    <SolidColorBrush x:Key="StrokeSubtleBrush" Color="#1AFFFFFF" />
-    <SolidColorBrush x:Key="StrokeHighlightBrush" Color="#26FFFFFF" />
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F7F7FB" />
-    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#B4B4C6" />
-    <SolidColorBrush x:Key="TextMutedBrush" Color="#7C7C92" />
-    <SolidColorBrush x:Key="AccentBrandBrush" Color="#8B5CF6" />
-    <SolidColorBrush x:Key="CardIdleBrush" Color="#12FFFFFF" />
-    <SolidColorBrush x:Key="HeatEmptyBrush" Color="#1FFFFFFF" />
-    <SolidColorBrush x:Key="SuccessBrush" Color="#22C55E" />
-    <SolidColorBrush x:Key="WarningBrush" Color="#F59E0B" />
-    <SolidColorBrush x:Key="FreezeBrush" Color="#38BDF8" />
-    <SolidColorBrush x:Key="RailBrush" Color="#0AFFFFFF" />
-    <SolidColorBrush x:Key="RailSelectedTextBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="OnGradientBrush" Color="#FFFFFF" />
+    <!-- Surfaces (Graphite Teal) -->
+    <SolidColorBrush x:Key="CanvasBrush" Color="#141E35" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#263753" />
+    <SolidColorBrush x:Key="Surface1Brush" Color="#263753" />
+    <SolidColorBrush x:Key="Surface2Brush" Color="#354666" />
+    <SolidColorBrush x:Key="ElevatedBrush" Color="#354666" />
+    <SolidColorBrush x:Key="SidebarBrush" Color="#354666" />
+    <SolidColorBrush x:Key="InspectorBrush" Color="#EB263753" />
+    <SolidColorBrush x:Key="PaneGlassBrush" Color="#EB263753" />
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#263753" />
+    <SolidColorBrush x:Key="CardElevatedBrush" Color="#354666" />
+    <SolidColorBrush x:Key="HeaderGlassBrush" Color="#D9141E35" />
+    <SolidColorBrush x:Key="CardIdleBrush" Color="#263753" />
+    <SolidColorBrush x:Key="HeatEmptyBrush" Color="#1E2D47" />
+    <SolidColorBrush x:Key="BentoModuleBrush" Color="#EB263753" />
 
-    <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#8B5CF6" Offset="0" />
-        <GradientStop Color="#EC4899" Offset="1" />
+    <!-- Real-time Frosted Acrylic Glass Brushes (top-level chrome/dock/sheets only; zero nested blur in scroll areas) -->
+    <AcrylicBrush x:Key="LiquidGlassBrush" TintColor="#263753" TintOpacity="0.72" TintLuminosityOpacity="0.82" FallbackColor="#EB263753" />
+    <AcrylicBrush x:Key="LiquidPaneBrush" TintColor="#141E35" TintOpacity="0.78" TintLuminosityOpacity="0.86" FallbackColor="#F0141E35" />
+    <AcrylicBrush x:Key="LiquidHeaderBrush" TintColor="#141E35" TintOpacity="0.76" TintLuminosityOpacity="0.85" FallbackColor="#E8141E35" />
+    <AcrylicBrush x:Key="DockGlassBrush" TintColor="#354666" TintOpacity="0.82" TintLuminosityOpacity="0.88" FallbackColor="#F2354666" />
+
+    <!-- Hairline Borders & Glass Rim -->
+    <SolidColorBrush x:Key="StrokeSubtleBrush" Color="#22FFFFFF" />
+    <SolidColorBrush x:Key="StrokeHighlightBrush" Color="#42FFFFFF" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#22FFFFFF" />
+    <SolidColorBrush x:Key="BorderHoverBrush" Color="#42FFFFFF" />
+    <SolidColorBrush x:Key="BorderActiveBrush" Color="#5294F5D3" />
+    <SolidColorBrush x:Key="MacGroupedDividerBrush" Color="#22FFFFFF" />
+
+    <LinearGradientBrush x:Key="GlassRimBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#47FFFFFF" Offset="0" />
+        <GradientStop Color="#14FFFFFF" Offset="1" />
     </LinearGradientBrush>
 
-    <!-- Chữ: DisplayFont, DisplayBoldFont, DisplaySemiBoldFont do FontResources (FontResources.cs) cung cấp theo lựa chọn của người dùng. -->
+    <!-- Theme-Aware Interactive Overlays & Tints -->
+    <SolidColorBrush x:Key="AccentTintBrush" Color="#2894F5D3" />
+    <SolidColorBrush x:Key="HoverOverlayBrush" Color="#10FFFFFF" />
+    <SolidColorBrush x:Key="PressedOverlayBrush" Color="#1AFFFFFF" />
+    <SolidColorBrush x:Key="MacSegmentedActiveBrush" Color="#22FFFFFF" />
+
+    <!-- Text Hierarchy -->
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F7FB" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#B8C7E0" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#90A2BD" />
+
+    <!-- Accents & Status -->
+    <SolidColorBrush x:Key="AccentBrandBrush" Color="#94F5D3" />
+    <SolidColorBrush x:Key="SuccessBrush" Color="#94F5D3" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="FreezeBrush" Color="#38BDF8" />
+    <SolidColorBrush x:Key="RailBrush" Color="#354666" />
+    <SolidColorBrush x:Key="RailSelectedTextBrush" Color="#F4F7FB" />
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#0B1722" />
+    <SolidColorBrush x:Key="OnGradientBrush" Color="#0B1722" />
+
+    <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#94F5D3" Offset="0" />
+        <GradientStop Color="#2DD4BF" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Graphite Teal Bento Crisp Radii -->
+    <CornerRadius x:Key="RadiusSm">8</CornerRadius>
+    <CornerRadius x:Key="RadiusMd">12</CornerRadius>
+    <CornerRadius x:Key="RadiusLg">18</CornerRadius>
+    <CornerRadius x:Key="RadiusXl">20</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">16</CornerRadius>
+
+    <CornerRadius x:Key="ControlRadius">10</CornerRadius>
+    <CornerRadius x:Key="CardRadius">18</CornerRadius>
+    <CornerRadius x:Key="PanelRadius">20</CornerRadius>
+    <CornerRadius x:Key="PillRadius">999</CornerRadius>
+
+    <!-- Typography Scale (Segoe UI Variable + Tabular Numerals for metrics/timers) -->
+    <FontFamily x:Key="UiVariableFont">Segoe UI Variable, Segoe UI, Yu Gothic UI, Malgun Gothic, Microsoft YaHei UI</FontFamily>
 
     <Style x:Key="DisplayTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
         <Setter Property="FontWeight" Value="ExtraBold" />
-        <Setter Property="FontSize" Value="40" />
-        <Setter Property="LineHeight" Value="46" />
+        <Setter Property="FontSize" Value="32" />
+        <Setter Property="LineHeight" Value="38" />
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     </Style>
 
     <Style x:Key="TitleDisplayTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayBoldFont}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
         <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="FontSize" Value="26" />
+        <Setter Property="LineHeight" Value="32" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="PageTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="26" />
+        <Setter Property="LineHeight" Value="32" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CharacterSpacing" Value="80" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    </Style>
+
+    <Style x:Key="MetricNumberStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="28" />
+        <Setter Property="LineHeight" Value="32" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="MetricLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LineHeight" Value="16" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    </Style>
+
+    <Style x:Key="MetadataTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="LineHeight" Value="16" />
+        <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    </Style>
+
+    <Style x:Key="TimerTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="LineHeight" Value="20" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     </Style>
 
     <Style x:Key="NumberXLTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
         <Setter Property="FontWeight" Value="ExtraBold" />
-        <Setter Property="FontSize" Value="52" />
-        <Setter Property="LineHeight" Value="56" />
+        <Setter Property="FontSize" Value="44" />
+        <Setter Property="LineHeight" Value="48" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
     </Style>
 
     <Style x:Key="CardTitleTextStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplaySemiBoldFont}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="FontSize" Value="17" />
+        <Setter Property="FontSize" Value="15" />
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
 
+    <Style x:Key="BodyTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="LineHeight" Value="20" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    </Style>
+
     <Style x:Key="BodySecondaryTextStyle" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="LineHeight" Value="20" />
         <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
     </Style>
 
-    <!-- Bo góc -->
-    <CornerRadius x:Key="RadiusSm">10</CornerRadius>
-    <CornerRadius x:Key="RadiusMd">16</CornerRadius>
-    <CornerRadius x:Key="RadiusLg">28</CornerRadius>
-    <CornerRadius x:Key="RadiusXl">32</CornerRadius>
-    <CornerRadius x:Key="RadiusPill">19</CornerRadius>
-
-    <!-- Thẻ / tile -->
-    <Style x:Key="CardBorder" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource CardIdleBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource StrokeSubtleBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource RadiusLg}" />
-        <Setter Property="Padding" Value="20,16" />
-    </Style>
-
-    <!--
-        Thẻ kính kiểu v3 (Master Spec v3, "Glassmorphism"): nền mờ một phần để lớp Acrylic/Mica phía sau xuyên qua,
-        viền sáng phía trên nhạt dần xuống dưới như cạnh kính bắt sáng. Dùng cho mọi ô của lưới Bento.
-    -->
+    <!-- Cards & Graphite Teal Bento Modules (Zero nested blur inside scroll areas) -->
     <LinearGradientBrush x:Key="GlassStrokeBrush" StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#33FFFFFF" Offset="0" />
-        <GradientStop Color="#0DFFFFFF" Offset="1" />
+        <GradientStop Color="#47FFFFFF" Offset="0" />
+        <GradientStop Color="#22FFFFFF" Offset="0.45" />
+        <GradientStop Color="#14FFFFFF" Offset="1" />
     </LinearGradientBrush>
 
-    <Style x:Key="GlassCard" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource CardIdleBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource GlassStrokeBrush}" />
+    <Style x:Key="BentoModuleBorder" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource BentoModuleBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource StrokeSubtleBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="20" />
-        <Setter Property="Padding" Value="20,18" />
+        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="Padding" Value="16,14" />
+    </Style>
+
+    <Style x:Key="CardBorder" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Surface1Brush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource StrokeSubtleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="Padding" Value="18,14" />
+    </Style>
+
+    <Style x:Key="GlassCard" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource BentoModuleBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource GlassRimBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="Padding" Value="18,14" />
     </Style>
 
     <Style x:Key="SectionHeader" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource DisplayBoldFont}" />
+        <Setter Property="FontFamily" Value="{StaticResource UiVariableFont}" />
         <Setter Property="FontWeight" Value="Bold" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="CharacterSpacing" Value="120" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CharacterSpacing" Value="100" />
         <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
-        <Setter Property="Margin" Value="4,24,0,10" />
+        <Setter Property="Margin" Value="2,14,0,8" />
     </Style>
 
 </ResourceDictionary>

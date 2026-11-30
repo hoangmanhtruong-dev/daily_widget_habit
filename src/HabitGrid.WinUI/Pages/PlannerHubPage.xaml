@@ -1,0 +1,207 @@
+<Page
+    x:Class="HabitGrid.WinUI.Pages.PlannerHubPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    NavigationCacheMode="Required">
+
+    <Grid RowDefinitions="Auto,*" Padding="18,12,18,0">
+        <!-- Top Hub Bar: Segmented Sub-Hub Switcher + Responsive Day/Tools Controls -->
+        <Grid x:Name="HubHeaderGrid" Margin="0,0,0,12" ColumnSpacing="12" RowSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border x:Name="SubHubBar" Grid.Row="0" Grid.Column="0" Style="{StaticResource SubHubSegmentedBar}" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="TabTimeBlock" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabTimeBlockClick" />
+                    <Button x:Name="TabCalendar" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabCalendarClick" />
+                    <Button x:Name="TabJournal" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabJournalClick" />
+                </StackPanel>
+            </Border>
+
+            <!-- Day switcher, Planned vs Actual & Narrow Tools Drawer Toggle -->
+            <StackPanel x:Name="TimeBlockHeaderControls" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button x:Name="ToolsToggleBtn" Style="{StaticResource MonochromePillButton}" Padding="10,5" MinHeight="30"
+                        BorderBrush="{StaticResource BorderActiveBrush}" Visibility="Collapsed" Click="OnToolsToggleClick" />
+                <Border CornerRadius="8" Padding="9,5" Background="{StaticResource Surface1Brush}"
+                        BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="PlannedActualPill" FontSize="12" FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource AccentBrandBrush}" Text="0/0 · 0m/0m" />
+                </Border>
+                <Button x:Name="PrevDayBtn" Content="‹" Style="{StaticResource MonochromePillButton}" Padding="9,4" MinHeight="30" Click="OnPrevDayClick" />
+                <TextBlock x:Name="SelectedDayLabel" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                           Foreground="{StaticResource TextPrimaryBrush}" />
+                <Button x:Name="NextDayBtn" Content="›" Style="{StaticResource MonochromePillButton}" Padding="9,4" MinHeight="30" Click="OnNextDayClick" />
+                <Button x:Name="AutoScheduleBtn" Style="{StaticResource MonochromePillButton}" Padding="11,5" MinHeight="30"
+                        BorderBrush="{StaticResource BorderActiveBrush}" Click="OnAutoScheduleClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Sub-Tab 1: Time-Block Timeline & Daily Rituals (4* : 8* Desktop | Drawer + Full Timeline < 960 DIP) -->
+        <Grid x:Name="TimeBlockView" Grid.Row="1" Margin="0,0,0,24">
+            <Grid x:Name="TimeBlockColumns" ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="RailColDef" Width="4*" />
+                    <ColumnDefinition x:Name="TimelineColDef" Width="8*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left 4* Rail Host -->
+                <ScrollViewer x:Name="LeftRailHost" Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="LeftRailContent" Spacing="10" Padding="0,0,2,8">
+                        <!-- Daily Rituals Module -->
+                        <Border Style="{StaticResource BentoModuleBorder}" Padding="14,12">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="RitualsHeader" Text="DAILY RITUALS" Style="{StaticResource SectionHeaderStyle}" />
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                    <Button Grid.Column="0" x:Name="MorningPlanBtn" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource MonochromePillButton}" Click="OnMorningPlanClick" />
+                                    <Button Grid.Column="1" x:Name="EveningShutdownBtn" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource MonochromePillButton}" Click="OnEveningShutdownClick" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                    <Button Grid.Column="0" x:Name="PullIssuesBtn" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource MonochromePillButton}" Padding="9,5" Click="OnPullIssuesClick" />
+                                    <Button Grid.Column="1" x:Name="StandupBtn" HorizontalAlignment="Stretch"
+                                            Style="{StaticResource MonochromePillButton}" Padding="9,5" Click="OnStandupClick" />
+                                </Grid>
+                                <TextBlock x:Name="RitualSummaryText" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource TextSecondaryBrush}" Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Quick Add Custom Block -->
+                        <Border Style="{StaticResource BentoModuleBorder}" Padding="14,12">
+                            <StackPanel Spacing="9">
+                                <TextBlock x:Name="QuickBlockHeader" Text="ADD TIME BLOCK" Style="{StaticResource SectionHeaderStyle}" />
+                                <Border Background="{StaticResource Surface2Brush}" BorderBrush="{StaticResource StrokeSubtleBrush}"
+                                        BorderThickness="1" CornerRadius="10" Padding="2,1">
+                                    <TextBox x:Name="NewBlockTitleInput" FontSize="12.5" PlaceholderText="Deep Work Sprint..."
+                                             Background="Transparent" BorderThickness="0" Padding="8,6"
+                                             KeyDown="OnNewBlockTitleKeyDown" />
+                                </Border>
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                    <Button Grid.Column="0" x:Name="StartTimeChipBtn"
+                                            Style="{StaticResource MonochromePillButton}" Padding="8,4" MinHeight="30" FontSize="11.5"
+                                            Content="09:00">
+                                        <Button.Flyout>
+                                            <MenuFlyout x:Name="StartTimeFlyout" />
+                                        </Button.Flyout>
+                                    </Button>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                        <Button x:Name="Dur30Btn" Content="30m" Tag="30" Padding="7,4" MinWidth="0" MinHeight="30"
+                                                CornerRadius="8" BorderThickness="1" FontSize="11" FontWeight="SemiBold"
+                                                Click="OnDurationPillClick" />
+                                        <Button x:Name="Dur60Btn" Content="60m" Tag="60" Padding="7,4" MinWidth="0" MinHeight="30"
+                                                CornerRadius="8" BorderThickness="1" FontSize="11" FontWeight="SemiBold"
+                                                Click="OnDurationPillClick" />
+                                        <Button x:Name="Dur90Btn" Content="90m" Tag="90" Padding="7,4" MinWidth="0" MinHeight="30"
+                                                CornerRadius="8" BorderThickness="1" FontSize="11" FontWeight="SemiBold"
+                                                Click="OnDurationPillClick" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" x:Name="AddBlockBtn" Content="+"
+                                            Style="{StaticResource PrimaryCtaStyle}"
+                                            Padding="11,4" MinWidth="34" MinHeight="30" FontSize="14" CornerRadius="9"
+                                            Click="OnAddCustomBlockClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Unscheduled Habits & Priorities Queue -->
+                        <Border Style="{StaticResource BentoModuleBorder}" Padding="14,12">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="UnscheduledHeader" Text="UNSCHEDULED TODAY" Style="{StaticResource SectionHeaderStyle}" />
+                                <StackPanel x:Name="UnscheduledList" Spacing="6" />
+                                <TextBlock x:Name="UnscheduledEmptyText" FontSize="12" Foreground="{StaticResource TextMutedBrush}"
+                                           Visibility="Collapsed" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Right 8* Opaque Timeline (#1D2A44 dark / #FFFFFF light) -->
+                <Border x:Name="TimelineCard" Grid.Column="1" CornerRadius="18"
+                        BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1" Padding="14,12">
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- Clear Empty-Day State Banner (shown when 0 blocks scheduled) -->
+                        <Border x:Name="EmptyDayBanner" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,10"
+                                CornerRadius="12" Padding="12,10"
+                                Background="{StaticResource SurfaceBrush}"
+                                BorderBrush="{StaticResource BorderActiveBrush}" BorderThickness="1">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="EmptyDayTitle" FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <TextBlock x:Name="EmptyDayHint" FontSize="11.5" TextWrapping="Wrap"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" x:Name="EmptyDayAutoBtn" Style="{StaticResource PrimaryCtaStyle}"
+                                        Padding="12,6" MinHeight="32" FontSize="12" VerticalAlignment="Center"
+                                        Click="OnAutoScheduleClick" />
+                            </Grid>
+                        </Border>
+
+                        <ScrollViewer x:Name="TimelineScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <Grid x:Name="TimelineCanvas" Height="960" Margin="0,4,4,12" SizeChanged="OnTimelineCanvasSizeChanged">
+                                <StackPanel x:Name="TimelineHoursLayer" />
+                                <Canvas x:Name="TimelineBlocksLayer" />
+                                <!-- Live Teal Now-Line: NOW pill + glowing dot + 1.5px line -->
+                                <Grid x:Name="NowLineContainer" Height="16" VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                                      ColumnDefinitions="48,*" IsHitTestVisible="False" Visibility="Collapsed">
+                                    <Border Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            Margin="0,0,6,0" CornerRadius="4" Padding="5,1"
+                                            Background="{StaticResource AccentBrandBrush}">
+                                        <TextBlock Text="NOW" FontSize="8.5" FontWeight="Bold" CharacterSpacing="40"
+                                                   Foreground="{StaticResource OnAccentBrush}" />
+                                    </Border>
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                                        <Border Height="1.5" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                Background="{StaticResource AccentBrandBrush}" Opacity="0.95" />
+                                        <Border Width="14" Height="14" CornerRadius="7" HorizontalAlignment="Left"
+                                                VerticalAlignment="Center" Margin="-7,0,0,0"
+                                                Background="{StaticResource AccentTintBrush}" />
+                                        <Border Width="8" Height="8" CornerRadius="4" HorizontalAlignment="Left"
+                                                VerticalAlignment="Center" Margin="-4,0,0,0"
+                                                Background="{StaticResource AccentBrandBrush}" />
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Narrow (< 960 DIP) Expandable Drawer Overlay for Tools / Unscheduled -->
+            <Grid x:Name="NarrowDrawerOverlay" Visibility="Collapsed">
+                <Border x:Name="DrawerScrim" Background="#800B1220" CornerRadius="18" Tapped="OnDrawerScrimTapped" />
+                <Border x:Name="DrawerSheet" Width="340" MaxWidth="380" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                        Margin="8" CornerRadius="18" Padding="12"
+                        Background="{StaticResource DockGlassBrush}"
+                        BorderBrush="{StaticResource GlassRimBrush}" BorderThickness="1">
+                    <Grid RowDefinitions="Auto,*">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="4,2,2,10">
+                            <TextBlock x:Name="DrawerTitle" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextPrimaryBrush}" />
+                            <Button Grid.Column="1" x:Name="CloseDrawerBtn" Content="✕"
+                                    Style="{StaticResource MonochromePillButton}" Padding="8,4" MinWidth="30" MinHeight="28"
+                                    Click="OnCloseDrawerClick" />
+                        </Grid>
+                        <ScrollViewer x:Name="DrawerRailHost" Grid.Row="1" VerticalScrollBarVisibility="Auto" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Sub-Tab 2 & 3: Embedded Calendar / Journal Frame -->
+        <Frame x:Name="SubTabFrame" Grid.Row="1" Visibility="Collapsed" />
+    </Grid>
+</Page>

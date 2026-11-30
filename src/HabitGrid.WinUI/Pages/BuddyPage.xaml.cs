@@ -1,27 +1,39 @@
 using HabitGrid.Core.Domain;
 using HabitGrid.Core.Domain.Gamification;
-using HabitGrid.WinUI.Plus;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.ViewModels;
+using HabitGrid.WinUI.Controls;
+using HabitGrid.WinUI.Plus;
+using HabitGrid.WinUI.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace HabitGrid.WinUI.Pages;
 
-/// <summary>Trang Buddy: linh vật tiến hóa theo level, thanh XP, token freeze và lưới huy hiệu (có huy hiệu bí mật ẩn điều kiện).</summary>
-public sealed partial class BuddyPage : Page
+/// <summary>
+/// Trang Buddy (Graphite Teal Bento):
+/// - Sân khấu Mochi pixel-art với nhãn trạng thái cảm xúc kèm emoji
+/// - Thanh tiến trình XP & cột mốc tiến hóa (Egg -> Baby -> Teen -> Adult -> Legend)
+/// - Tủ phụ kiện, phần thưởng tự tạo, lưới huy hiệu & trạng thái rỗng rõ ràng
+/// </summary>
+public sealed partial class BuddyPage : Page, ILocalizablePage
 {
-    /// <summary>Bề rộng từ đó dùng bố cục "phòng thay đồ" 2 nửa (sân khấu cố định bên trái).</summary>
-    private const double SplitFrom = 1000;
+    private const double SplitFrom = 900;
 
-    private readonly StackPanel _root = new() { Spacing = 16, Padding = new Thickness(32, 24, 32, 32) };
+    private readonly StackPanel _root = new() { Spacing = 16, Padding = new Thickness(24, 14, 24, 24) };
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _moodResetTimer;
     private AccessorySlot _slot = AccessorySlot.Head;
     private bool? _split;
     private Grid? _splitBody;
+    private MochiSpriteView? _mochiView;
+    private TextBlock? _moodPillText;
+    private MochiMood _baseMood = MochiMood.Idle;
     private int _coins;
     private IReadOnlyList<CustomReward> _rewards = [];
     private int _mochiTaps;
@@ -35,7 +47,18 @@ public sealed partial class BuddyPage : Page
         NavigationCacheMode = NavigationCacheMode.Disabled;
         Scroll.Content = _root;
 
-        // Đổi giữa 2 nửa và 1 cột khi qua mốc bề rộng.
+        _moodResetTimer = DispatcherQueue.CreateTimer();
+        _moodResetTimer.Interval = TimeSpan.FromMilliseconds(1800);
+        _moodResetTimer.IsRepeating = false;
+        _moodResetTimer.Tick += (_, _) =>
+        {
+            if (_mochiView is not null)
+            {
+                _mochiView.Mood = _baseMood;
+            }
+            UpdateMoodPill(_baseMood);
+        };
+
         SizeChanged += (_, e) =>
         {
             if (_split is { } split && split != (e.NewSize.Width >= SplitFrom))
@@ -46,7 +69,7 @@ public sealed partial class BuddyPage : Page
 
             if (_split == true && _splitBody is not null && e.NewSize.Height > 0)
             {
-                _splitBody.Height = Math.Max(560, e.NewSize.Height - 120);
+                _splitBody.Height = Math.Max(540, e.NewSize.Height - 108);
             }
         };
     }
@@ -60,6 +83,17 @@ public sealed partial class BuddyPage : Page
     {
         base.OnNavigatedTo(e);
         Ready = LoadAsync();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        _moodResetTimer.Stop();
+    }
+
+    public void RefreshLanguage()
+    {
+        Build();
     }
 
     private Wardrobe _wardrobe = new([], new Dictionary<AccessorySlot, BuddyAccessory>());
@@ -88,23 +122,56 @@ public sealed partial class BuddyPage : Page
         }
     }
 
-    /// <summary>
-    /// Bố cục "phòng thay đồ tương tác" (v3): cửa sổ rộng thì sân khấu Mochi cố định bên trái (1.5 phần), bên phải (2.5 phần) cuộn riêng
-    /// gồm tủ đồ theo tab Đầu / Mặt / Cổ và lưới huy hiệu, nên đổi đồ vẫn luôn thấy Mochi. Cửa sổ hẹp thì xếp một cột như cũ.
-    /// </summary>
+    private Brush OpaqueInsetBrush() =>
+        App.Host.Get<ThemeService>().Palette.IsDark ? Ui.Brush("#1D2A44") : Brush("Surface2Brush");
+
     private void Build()
     {
         _root.Children.Clear();
+        _moodResetTimer.Stop();
         var split = ActualWidth == 0 || ActualWidth >= SplitFrom;
         _split = split;
         Scroll.VerticalScrollMode = split ? ScrollMode.Disabled : ScrollMode.Enabled;
         Scroll.VerticalScrollBarVisibility = split ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        _root.Children.Add(new TextBlock { Text = Ui.T("buddy.title"), Style = Res("TitleDisplayTextStyle") });
+        _root.Children.Add(new TextBlock { Text = Ui.T("buddy.title"), Style = Sty("PageTitleStyle") });
 
-        var right = new StackPanel { Spacing = 16 };
-        right.Children.Add(BuildWardrobe());
-        right.Children.Add(BuildRewardsCard());
-        right.Children.Add(BuildBadges());
+        if (!string.IsNullOrWhiteSpace(ViewModel.ErrorMessage))
+        {
+            var retryBtn = new Button
+            {
+                Content = Ui.Loc.Language == "vi" ? "Thử lại" : "Retry",
+                Style = Sty("MonochromePillButton"),
+                MinHeight = 30
+            };
+            AutomationProperties.SetName(retryBtn, "Retry loading Buddy");
+            retryBtn.Click += async (_, _) => await LoadAsync();
+
+            var errGrid = new Grid { ColumnSpacing = 12 };
+            errGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            errGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            errGrid.Children.Add(new TextBlock
+            {
+                Text = ViewModel.ErrorMessage,
+                Foreground = Brush("WarningBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(retryBtn, 1);
+            errGrid.Children.Add(retryBtn);
+
+            _root.Children.Add(new Border
+            {
+                Style = Sty("BentoModuleBorder"),
+                BorderBrush = Ui.BrushWithAlpha("#FBBF24", 120),
+                Padding = new Thickness(14, 10, 14, 10),
+                Child = errGrid
+            });
+        }
+
+        var right = new StackPanel { Spacing = 16, Padding = new Thickness(0, 0, 0, split ? 24 : 0) };
+        right.Children.Add(WrapBentoCard(BuildWardrobe()));
+        right.Children.Add(WrapBentoCard(BuildRewardsCard()));
+        right.Children.Add(WrapBentoCard(BuildBadges()));
 
         if (!split)
         {
@@ -114,41 +181,589 @@ public sealed partial class BuddyPage : Page
             return;
         }
 
-        var body = new Grid { ColumnSpacing = 20 };
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.5, GridUnitType.Star) });
+        var body = new Grid { ColumnSpacing = 16 };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.65, GridUnitType.Star) });
         body.Children.Add(BuildHero(vertical: true));
-        var scroller = new ScrollViewer { Content = right, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 12, 0) };
+
+        var scroller = new ScrollViewer
+        {
+            Content = right,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(0, 0, 6, 0)
+        };
         Grid.SetColumn(scroller, 1);
         body.Children.Add(scroller);
 
-        // Hai nửa cao bằng phần còn lại của cửa sổ (trừ tiêu đề): sân khấu đứng yên, nửa phải cuộn.
-        body.Height = Math.Max(560, ActualHeight - 120);
+        body.Height = Math.Max(540, ActualHeight - 108);
         _splitBody = body;
         _root.Children.Add(body);
     }
 
+    private static Border WrapBentoCard(UIElement child) => new()
+    {
+        Style = Sty("BentoModuleBorder"),
+        Padding = new Thickness(18, 16, 18, 16),
+        Child = child
+    };
+
+    private static (string Emoji, string Label) MoodDisplay(MochiMood mood)
+    {
+        var isVi = Ui.Loc.Language == "vi";
+        return mood switch
+        {
+            MochiMood.Happy => ("😄", isVi ? "Vui vẻ" : "Happy"),
+            MochiMood.Jump => ("🤩", isVi ? "Hào hứng" : "Excited"),
+            MochiMood.Sleep => ("😴", isVi ? "Đang nghỉ" : "Resting"),
+            _ => ("🙂", isVi ? "Thư thái" : "Calm")
+        };
+    }
+
+    private void UpdateMoodPill(MochiMood mood)
+    {
+        if (_moodPillText is not null)
+        {
+            var (emoji, label) = MoodDisplay(mood);
+            _moodPillText.Text = $"{emoji} {label}";
+        }
+    }
+
+    private UIElement BuildHero(bool vertical)
+    {
+        var isNight = DateTime.Now.Hour >= 22 || DateTime.Now.Hour < 6;
+        _baseMood = _isPerfectDay ? MochiMood.Happy : isNight ? MochiMood.Sleep : MochiMood.Idle;
+        var reaction = MochiInteractionEngine.React(_mochiTaps, _dayProgress, _isPerfectDay, isNight);
+        var insetBrush = OpaqueInsetBrush();
+
+        var stage = new Border
+        {
+            Style = Sty("BentoModuleBorder"),
+            Padding = new Thickness(0),
+            MinHeight = 220,
+            VerticalAlignment = vertical ? VerticalAlignment.Top : VerticalAlignment.Stretch
+        };
+
+        var content = new Grid
+        {
+            Padding = new Thickness(20, 20, 20, 20),
+            ColumnSpacing = 20,
+            RowSpacing = 16,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        if (vertical)
+        {
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        else
+        {
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.ColumnDefinitions.Add(new ColumnDefinition());
+        }
+
+        _mochiView = new MochiSpriteView(_baseMood, 128d)
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var avatarHost = new Border
+        {
+            Width = 156,
+            Height = 156,
+            CornerRadius = new CornerRadius(18),
+            Background = insetBrush,
+            BorderBrush = Brush("BorderActiveBrush"),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsTabStop = true,
+            UseSystemFocusVisuals = true,
+            Child = _mochiView
+        };
+        ToolTipService.SetToolTip(avatarHost, Ui.T("mochi.tap.hint"));
+
+        var worn = _wardrobe.Worn.Count == 0 ? string.Empty : ", " + string.Join(", ", _wardrobe.Worn.Values.Select(a => Ui.T("accessory." + a.Id)));
+        var (_, baseMoodLabel) = MoodDisplay(_baseMood);
+        AutomationProperties.SetName(avatarHost, $"{ViewModel.Name}, {Ui.T("stage." + ViewModel.Stage.ToString().ToLowerInvariant())}, {baseMoodLabel}{worn}");
+        content.Children.Add(avatarHost);
+
+        var info = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+
+        // Name + Level + Stage + Explicit Mood Badge (Emoji + Text Label)
+        var nameBlock = new StackPanel
+        {
+            Spacing = 6,
+            HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left
+        };
+        nameBlock.Children.Add(new TextBlock
+        {
+            Text = ViewModel.Name,
+            Style = Sty("PageTitleStyle"),
+            FontSize = 24,
+            HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left
+        });
+
+        var levelRow = new Controls.WrapPanel
+        {
+            HorizontalSpacing = 6,
+            VerticalSpacing = 6,
+            HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left
+        };
+
+        var levelLabel = new TextBlock
+        {
+            Text = Ui.Loc.Format("buddy.level", ViewModel.Level),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush("AccentBrandBrush")
+        };
+        Typography.SetNumeralAlignment(levelLabel, FontNumeralAlignment.Tabular);
+        levelRow.Children.Add(new Border
+        {
+            Background = Brush("AccentTintBrush"),
+            BorderBrush = Brush("BorderActiveBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 3, 9, 3),
+            CornerRadius = new CornerRadius(999),
+            Child = levelLabel
+        });
+
+        levelRow.Children.Add(new Border
+        {
+            Background = insetBrush,
+            BorderBrush = Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 3, 9, 3),
+            CornerRadius = new CornerRadius(999),
+            Child = new TextBlock
+            {
+                Text = Ui.T("stage." + ViewModel.Stage.ToString().ToLowerInvariant()),
+                FontSize = 11.5,
+                Foreground = Brush("TextSecondaryBrush")
+            }
+        });
+
+        var (moodEmoji, moodText) = MoodDisplay(_baseMood);
+        _moodPillText = new TextBlock
+        {
+            Text = $"{moodEmoji} {moodText}",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brush("TextPrimaryBrush")
+        };
+        levelRow.Children.Add(new Border
+        {
+            Background = insetBrush,
+            BorderBrush = Brush("BorderActiveBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 3, 9, 3),
+            CornerRadius = new CornerRadius(999),
+            Child = _moodPillText
+        });
+
+        nameBlock.Children.Add(levelRow);
+        info.Children.Add(nameBlock);
+
+        // Equipped accessories summary (if any)
+        if (_wardrobe.Worn.Count > 0)
+        {
+            var wornRow = new Controls.WrapPanel
+            {
+                HorizontalSpacing = 6,
+                VerticalSpacing = 6,
+                HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left
+            };
+            foreach (var (_, accessory) in _wardrobe.Worn)
+            {
+                wornRow.Children.Add(new Border
+                {
+                    Background = insetBrush,
+                    BorderBrush = Brush("BorderActiveBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(999),
+                    Padding = new Thickness(9, 3, 9, 3),
+                    Child = new TextBlock
+                    {
+                        Text = Ui.T("accessory." + accessory.Id),
+                        FontSize = 11,
+                        Foreground = Brush("TextSecondaryBrush")
+                    }
+                });
+            }
+            info.Children.Add(wornRow);
+        }
+
+        // Dialogue bubble
+        var bubbleText = new TextBlock
+        {
+            Text = Ui.T(reaction.DialogueKey),
+            FontSize = 13,
+            Foreground = Brush("TextPrimaryBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = vertical ? TextAlignment.Center : TextAlignment.Left
+        };
+        var bubble = new Border
+        {
+            Background = insetBrush,
+            BorderBrush = Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 9, 12, 9),
+            Child = bubbleText
+        };
+        info.Children.Add(bubble);
+
+        if (ViewModel.TotalXp == 0 && ViewModel.OverallStreak == 0)
+        {
+            info.Children.Add(new Border
+            {
+                Background = Brush("AccentTintBrush"),
+                BorderBrush = Brush("BorderActiveBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 7, 10, 7),
+                Child = new TextBlock
+                {
+                    Text = Ui.Loc.Language == "vi"
+                        ? "💡 Check-in thói quen đầu tiên hôm nay để tích XP, nhận Xu và nâng cấp Mochi!"
+                        : "💡 Complete your first check-in today to earn XP, coins, and evolve Mochi!",
+                    FontSize = 11.5,
+                    Foreground = Brush("TextPrimaryBrush"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        if (reaction.IsDiscoveryUnlocked && reaction.DiscoveryKey is { } dKey)
+        {
+            var discRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            discRow.Children.Add(new FontIcon { Glyph = "\uE734", FontSize = 12, Foreground = Brush("AccentBrandBrush") });
+            discRow.Children.Add(new TextBlock
+            {
+                Text = $"{Ui.T("mochi.discovery.title")}: {Ui.T(dKey)}",
+                FontSize = 12,
+                Foreground = Brush("TextPrimaryBrush"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            info.Children.Add(new Border
+            {
+                Background = Brush("AccentTintBrush"),
+                BorderBrush = Brush("BorderActiveBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 6, 10, 6),
+                Child = discRow
+            });
+        }
+
+        void PetMochi()
+        {
+            _mochiTaps++;
+            var next = MochiInteractionEngine.React(_mochiTaps, _dayProgress, _isPerfectDay, isNight);
+            bubbleText.Text = Ui.T(next.DialogueKey);
+
+            var excited = _mochiTaps % 3 == 0 || _isPerfectDay;
+            var petMood = excited ? MochiMood.Jump : MochiMood.Happy;
+            if (_mochiView is not null)
+            {
+                _mochiView.Mood = petMood;
+                _moodResetTimer.Stop();
+                _moodResetTimer.Start();
+            }
+            UpdateMoodPill(petMood);
+
+            Motion.SpringPop(avatarHost, 0.92f);
+            Motion.SpringPop(bubble, 0.97f);
+            PlayTactilePetAudio(_mochiTaps % 3 == 0);
+        }
+
+        avatarHost.Tapped += (_, _) => PetMochi();
+        avatarHost.KeyDown += (_, e) =>
+        {
+            if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
+            {
+                PetMochi();
+                e.Handled = true;
+            }
+        };
+
+        // XP Progress bar + Evolution Milestones
+        var xpSection = new StackPanel { Spacing = 8 };
+        var xpHeader = new Grid();
+        xpHeader.ColumnDefinitions.Add(new ColumnDefinition());
+        xpHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        xpHeader.Children.Add(new TextBlock
+        {
+            Text = "XP",
+            Style = Sty("SectionHeaderStyle"),
+            FontSize = 11
+        });
+        var xpValue = new TextBlock
+        {
+            Text = ViewModel.Level >= 100
+                ? Ui.T("buddy.maxlevel")
+                : Ui.Loc.Format("buddy.xp", ViewModel.XpIntoLevel, ViewModel.XpForNextLevel),
+            Style = Sty("MetricLabelStyle"),
+            Foreground = Brush("TextSecondaryBrush")
+        };
+        Typography.SetNumeralAlignment(xpValue, FontNumeralAlignment.Tabular);
+        Grid.SetColumn(xpValue, 1);
+        xpHeader.Children.Add(xpValue);
+        xpSection.Children.Add(xpHeader);
+
+        var track = new Grid
+        {
+            Height = 7,
+            CornerRadius = new CornerRadius(4),
+            Background = Brush("HeatEmptyBrush")
+        };
+        var fill = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Background = Brush("AccentBrandBrush"),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        track.Children.Add(fill);
+        track.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * ViewModel.LevelProgress;
+        AutomationProperties.SetName(track, Ui.T("buddy.xp"));
+        xpSection.Children.Add(track);
+
+        // Evolution Milestones Strip (Lv 1 -> 5 -> 15 -> 30 -> 50)
+        xpSection.Children.Add(BuildXpMilestonesStrip(insetBrush));
+
+        info.Children.Add(new Border
+        {
+            BorderBrush = Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 12, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
+            Child = xpSection
+        });
+
+        // 3 hairline-separated tabular stats (Freeze, Streak, Coins)
+        var statsGrid = new Grid { ColumnSpacing = 0 };
+        statsGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        statsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statsGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        statsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statsGrid.ColumnDefinitions.Add(new ColumnDefinition());
+
+        AddStatPill(statsGrid, 0, "\uE9CA", ViewModel.FreezeTokens.ToString(Ui.CurrentCulture), Ui.Loc.Format("buddy.freeze", ViewModel.FreezeTokens));
+        AddVerticalStatDivider(statsGrid, 1);
+        AddStatPill(statsGrid, 2, "\uE734", ViewModel.OverallStreak.ToString(Ui.CurrentCulture), Ui.Loc.Format("buddy.streak", ViewModel.OverallStreak));
+        AddVerticalStatDivider(statsGrid, 3);
+        AddStatPill(statsGrid, 4, "\uE8C7", _coins.ToString(Ui.CurrentCulture), Ui.Loc.Format("rewards.coins", _coins));
+        info.Children.Add(new Border
+        {
+            BorderBrush = Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 12, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
+            Child = statsGrid
+        });
+
+        if (vertical)
+        {
+            Grid.SetRow(info, 1);
+        }
+        else
+        {
+            Grid.SetColumn(info, 1);
+        }
+
+        content.Children.Add(info);
+        stage.Child = content;
+        return stage;
+    }
+
+    private UIElement BuildXpMilestonesStrip(Brush insetBrush)
+    {
+        var milestones = new (BuddyStage Stage, int MinLevel)[]
+        {
+            (BuddyStage.Egg, 1),
+            (BuddyStage.Baby, 5),
+            (BuddyStage.Teen, 15),
+            (BuddyStage.Adult, 30),
+            (BuddyStage.Legend, 50)
+        };
+
+        var wrap = new Controls.WrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
+        foreach (var (msStage, minLv) in milestones)
+        {
+            var reached = ViewModel.Level >= minLv;
+            var current = ViewModel.Stage == msStage;
+            var stageLabel = Ui.T("stage." + msStage.ToString().ToLowerInvariant());
+            var txt = new TextBlock
+            {
+                Text = $"{stageLabel} · Lv {minLv}",
+                FontSize = 10.5,
+                FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = current
+                    ? Brush("AccentBrandBrush")
+                    : reached
+                        ? Brush("TextPrimaryBrush")
+                        : Brush("TextMutedBrush")
+            };
+            Typography.SetNumeralAlignment(txt, FontNumeralAlignment.Tabular);
+
+            wrap.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = current ? Brush("AccentTintBrush") : insetBrush,
+                BorderBrush = current ? Brush("BorderActiveBrush") : Brush("StrokeSubtleBrush"),
+                BorderThickness = new Thickness(1),
+                Opacity = reached ? 1.0 : 0.65,
+                Child = txt
+            });
+        }
+
+        var next = milestones.FirstOrDefault(m => ViewModel.Level < m.MinLevel);
+        var stack = new StackPanel { Spacing = 5 };
+        stack.Children.Add(wrap);
+        var nextHint = next.MinLevel > 0
+            ? (Ui.Loc.Language == "vi"
+                ? $"Mốc tiếp theo: {Ui.T("stage." + next.Stage.ToString().ToLowerInvariant())} ở Lv {next.MinLevel} (còn {next.MinLevel - ViewModel.Level} cấp)"
+                : $"Next milestone: {Ui.T("stage." + next.Stage.ToString().ToLowerInvariant())} at Lv {next.MinLevel} ({next.MinLevel - ViewModel.Level} lv left)")
+            : (Ui.Loc.Language == "vi" ? "Đã đạt mốc tiến hóa cao nhất!" : "Highest evolution milestone reached!");
+
+        var hintText = new TextBlock
+        {
+            Text = nextHint,
+            FontSize = 11,
+            Foreground = Brush("TextMutedBrush")
+        };
+        Typography.SetNumeralAlignment(hintText, FontNumeralAlignment.Tabular);
+        stack.Children.Add(hintText);
+        return stack;
+    }
+
+    private static void AddVerticalStatDivider(Grid host, int col)
+    {
+        var line = new Border
+        {
+            Width = 1,
+            Background = Brush("StrokeSubtleBrush"),
+            Margin = new Thickness(8, 2, 8, 2)
+        };
+        Grid.SetColumn(line, col);
+        host.Children.Add(line);
+    }
+
+    private static void AddStatPill(Grid host, int col, string glyph, string metric, string caption)
+    {
+        var inner = new StackPanel { Spacing = 3, Padding = new Thickness(4, 0, 4, 0) };
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        top.Children.Add(BuildTintedCircleIcon(glyph, 22, 11));
+        var num = new TextBlock
+        {
+            Text = metric,
+            Style = Sty("MetricNumberStyle"),
+            FontSize = 18,
+            LineHeight = 22
+        };
+        Typography.SetNumeralAlignment(num, FontNumeralAlignment.Tabular);
+        top.Children.Add(num);
+        inner.Children.Add(top);
+        inner.Children.Add(new TextBlock
+        {
+            Text = caption,
+            Style = Sty("MetricLabelStyle"),
+            FontSize = 11,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        AutomationProperties.SetName(inner, caption);
+        Grid.SetColumn(inner, col);
+        host.Children.Add(inner);
+    }
+
+    private static Border BuildTintedCircleIcon(string glyph, double diameter, double iconSize, bool muted = false) => new()
+    {
+        Width = diameter,
+        Height = diameter,
+        CornerRadius = new CornerRadius(diameter / 2),
+        Background = muted ? Brush("Surface2Brush") : Brush("AccentTintBrush"),
+        VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Child = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = iconSize,
+            Foreground = muted ? Brush("TextMutedBrush") : Brush("AccentBrandBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        }
+    };
+
+    private static void PlayTactilePetAudio(bool excited)
+    {
+        try
+        {
+            var audio = App.Host.Services.GetService<IAudioFeedbackService>()
+                     ?? App.Host.Services.GetService<AudioFeedbackService>();
+            if (audio is not null)
+            {
+                if (excited)
+                {
+                    audio.PlayCheckIn();
+                }
+                else
+                {
+                    audio.PlayPop();
+                }
+                return;
+            }
+        }
+        catch
+        {
+            // Fallback below
+        }
+
+        _ = AppSound.PlayAsync(SoundToneKind.CheckInPop);
+    }
+
     private FrameworkElement BuildRewardsCard()
     {
+        var insetBrush = OpaqueInsetBrush();
         var stack = new StackPanel { Spacing = 12 };
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(new TextBlock { Text = Ui.T("rewards.title").ToUpperInvariant(), Style = Res("SectionHeader"), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center });
-        var coinText = new TextBlock { Text = "🪙 " + Ui.Loc.Format("rewards.coins", _coins), Style = Res("BodySecondaryTextStyle"), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(coinText, 1);
-        header.Children.Add(coinText);
+        header.Children.Add(new TextBlock { Text = Ui.T("rewards.title").ToUpperInvariant(), Style = Sty("SectionHeaderStyle"), VerticalAlignment = VerticalAlignment.Center });
+
+        var coinRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        coinRow.Children.Add(new FontIcon { Glyph = "\uE8C7", FontSize = 12, Foreground = Brush("AccentBrandBrush") });
+        var coinText = new TextBlock
+        {
+            Text = Ui.Loc.Format("rewards.coins", _coins),
+            Style = Sty("MetricLabelStyle"),
+            Foreground = Brush("TextPrimaryBrush")
+        };
+        Typography.SetNumeralAlignment(coinText, FontNumeralAlignment.Tabular);
+        coinRow.Children.Add(coinText);
+        Grid.SetColumn(coinRow, 1);
+        header.Children.Add(coinRow);
         stack.Children.Add(header);
 
-        var status = new TextBlock { Style = Res("BodySecondaryTextStyle"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+        var status = new TextBlock { Style = Sty("BodySecondaryTextStyle"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
 
         var addRow = new Grid { ColumnSpacing = 8 };
         addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+        addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
         addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var titleBox = new TextBox { PlaceholderText = Ui.T("rewards.add"), MaxLength = 60 };
+        var titleBox = new TextBox { PlaceholderText = Ui.T("rewards.add"), MaxLength = 60, CornerRadius = Radius("RadiusMd") };
         var costBox = new NumberBox { Value = 30, Minimum = RewardWallet.MinCostCoins, Maximum = RewardWallet.MaxCostCoins, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        var addBtn = new Button { Content = "＋", Style = Res("GradientButtonStyle"), Padding = new Thickness(12, 8, 12, 8) };
+        var addBtn = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE710", FontSize = 13 },
+            Style = Sty("PrimaryCtaStyle"),
+            MinHeight = 32,
+            Padding = new Thickness(12, 6, 12, 6)
+        };
+        AutomationProperties.SetName(titleBox, Ui.T("rewards.add"));
         AutomationProperties.SetName(costBox, Ui.T("rewards.title"));
         AutomationProperties.SetName(addBtn, Ui.T("rewards.add"));
         Grid.SetColumn(costBox, 1);
@@ -162,7 +777,7 @@ public sealed partial class BuddyPage : Page
         {
             var svc = App.Host.Get<RewardService>();
             var cost = double.IsNaN(costBox.Value) ? 30 : (int)costBox.Value;
-            var (result, _) = await svc.SaveRewardAsync(null, titleBox.Text, "🎁", cost);
+            var (result, _) = await svc.SaveRewardAsync(null, titleBox.Text, string.Empty, cost);
 
             if (result == RewardResult.LimitReached)
             {
@@ -178,26 +793,54 @@ public sealed partial class BuddyPage : Page
             }
         };
 
-        foreach (var reward in _rewards)
+        if (_rewards.Count == 0)
         {
-            var row = new Grid { ColumnSpacing = 10 };
+            stack.Children.Add(new Border
+            {
+                Background = insetBrush,
+                BorderBrush = Brush("StrokeSubtleBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(14, 12, 14, 12),
+                Child = new TextBlock
+                {
+                    Text = Ui.Loc.Language == "vi"
+                        ? "🎁 Chưa có phần thưởng tự tạo nào — thêm một phần thưởng phía trên để đổi bằng Xu!"
+                        : "🎁 No custom rewards yet — add a treat above and redeem it with coins earned from check-ins!",
+                    FontSize = 12,
+                    Foreground = Brush("TextSecondaryBrush"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        for (var idx = 0; idx < _rewards.Count; idx++)
+        {
+            var reward = _rewards[idx];
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(new TextBlock { Text = reward.Emoji, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
-            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            label.Children.Add(new TextBlock { Text = reward.Title, TextTrimming = TextTrimming.CharacterEllipsis });
-            label.Children.Add(new TextBlock { Text = "🪙 " + Ui.Loc.Format("rewards.coins", reward.CostCoins), Style = Res("BodySecondaryTextStyle"), FontSize = 12 });
+            row.Children.Add(BuildTintedCircleIcon("\uE728", 30, 14));
+
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+            label.Children.Add(new TextBlock { Text = reward.Title, FontSize = 13, Foreground = Brush("TextPrimaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
+            var costLabel = new TextBlock { Text = Ui.Loc.Format("rewards.coins", reward.CostCoins), Style = Sty("MetricLabelStyle"), FontSize = 11 };
+            Typography.SetNumeralAlignment(costLabel, FontNumeralAlignment.Tabular);
+            label.Children.Add(costLabel);
             Grid.SetColumn(label, 1);
             row.Children.Add(label);
 
             var redeemBtn = new Button
             {
                 Content = Ui.T("rewards.redeem"),
-                Style = Res("GhostButtonStyle"),
+                Style = Sty("MonochromePillButton"),
+                MinHeight = 28,
+                Padding = new Thickness(10, 4, 10, 4),
                 IsEnabled = RewardWallet.CanRedeem(_coins, reward.CostCoins)
             };
+            AutomationProperties.SetName(redeemBtn, $"{Ui.T("rewards.redeem")}: {reward.Title}");
             redeemBtn.Click += async (_, _) =>
             {
                 var svc = App.Host.Get<RewardService>();
@@ -205,6 +848,7 @@ public sealed partial class BuddyPage : Page
                 if (res == RewardResult.Ok)
                 {
                     _coins = next;
+                    PlayTactilePetAudio(excited: true);
                     Build();
                 }
                 else
@@ -216,26 +860,54 @@ public sealed partial class BuddyPage : Page
             Grid.SetColumn(redeemBtn, 2);
             row.Children.Add(redeemBtn);
 
-            stack.Children.Add(new Border { Style = Res("CardBorder"), Padding = new Thickness(12, 10, 12, 10), Child = row });
+            stack.Children.Add(new Border
+            {
+                BorderBrush = Brush("StrokeSubtleBrush"),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Child = row
+            });
         }
 
         stack.Children.Add(status);
-        return new Border { Style = Res("GlassCard"), Child = stack };
+        return stack;
     }
 
     private FrameworkElement BuildBadges()
     {
         var stack = new StackPanel { Spacing = 12 };
-        stack.Children.Add(new TextBlock
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition());
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock { Text = Ui.T("buddy.badges").ToUpperInvariant(), Style = Sty("SectionHeaderStyle") });
+        var countText = new TextBlock
         {
-            Text = $"{Ui.T("buddy.badges").ToUpperInvariant()} · {Ui.Loc.Format("buddy.badges.count", ViewModel.UnlockedCount, ViewModel.TotalCount)}",
-            Style = Res("SectionHeader"),
-            Margin = new Thickness(0)
-        });
+            Text = Ui.Loc.Format("buddy.badges.count", ViewModel.UnlockedCount, ViewModel.TotalCount),
+            Style = Sty("MetricLabelStyle")
+        };
+        Typography.SetNumeralAlignment(countText, FontNumeralAlignment.Tabular);
+        Grid.SetColumn(countText, 1);
+        header.Children.Add(countText);
+        stack.Children.Add(header);
+
+        if (ViewModel.Badges.Count == 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = Ui.Loc.Language == "vi" ? "Chưa có huy hiệu nào." : "No achievements available yet.",
+                Style = Sty("BodySecondaryTextStyle")
+            });
+            return stack;
+        }
 
         var repeater = new ItemsRepeater
         {
-            Layout = new UniformGridLayout { MinItemWidth = 220, MinColumnSpacing = 12, MinRowSpacing = 12, ItemsStretch = UniformGridLayoutItemsStretch.Fill }
+            Layout = new UniformGridLayout
+            {
+                MinItemWidth = 220,
+                MinColumnSpacing = 10,
+                MinRowSpacing = 10,
+                ItemsStretch = UniformGridLayoutItemsStretch.Fill
+            }
         };
         repeater.ItemsSource = ViewModel.Badges
             .OrderByDescending(b => b.Unlocked)
@@ -243,189 +915,44 @@ public sealed partial class BuddyPage : Page
             .Select(BuildBadge)
             .ToList();
         stack.Children.Add(repeater);
-        return new Border { Style = Res("GlassCard"), Child = stack };
+        return stack;
     }
 
-    private UIElement BuildHero(bool vertical)
-    {
-        var room = MochiRoomTheme.For(TimeOnly.FromDateTime(DateTime.Now));
-        var stops = HabitGradient.From(ViewModel.Color);
-        var hero = new Grid { CornerRadius = new CornerRadius(32), MinHeight = 200 };
-        hero.Children.Add(new Border { CornerRadius = new CornerRadius(32), Background = Ui.GradientBrush(stops) });
-        var roomTint = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
-        roomTint.GradientStops.Add(new GradientStop { Color = Ui.ParseColor(room.TopHex), Offset = 0 });
-        roomTint.GradientStops.Add(new GradientStop { Color = Ui.ParseColor(room.BottomHex), Offset = 1 });
-        hero.Children.Add(new Border { CornerRadius = new CornerRadius(32), Background = roomTint, Opacity = 0.28 });
-        hero.Children.Add(new Border { CornerRadius = new CornerRadius(32), Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Opacity = stops.ScrimOpacity });
-
-        if (vertical)
-        {
-            // Đèn sân khấu: quầng sáng trắng mờ sau Mochi.
-            var spot = new RadialGradientBrush { Center = new Windows.Foundation.Point(0.5, 0.32), RadiusX = 0.55, RadiusY = 0.4, GradientOrigin = new Windows.Foundation.Point(0.5, 0.32) };
-            spot.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x66, 255, 255, 255), Offset = 0 });
-            spot.GradientStops.Add(new GradientStop { Color = Windows.UI.Color.FromArgb(0x00, 255, 255, 255), Offset = 1 });
-            hero.Children.Add(new Border { CornerRadius = new CornerRadius(32), Background = spot });
-        }
-
-        var content = new Grid { Padding = new Thickness(28, 22, 28, 22), ColumnSpacing = 24, RowSpacing = 16, VerticalAlignment = VerticalAlignment.Center };
-
-        if (vertical)
-        {
-            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        }
-        else
-        {
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            content.ColumnDefinitions.Add(new ColumnDefinition());
-        }
-
-        var scale = vertical ? 1.5 : 1;
-        var avatar = new Grid { Width = 140 * scale, Height = 150 * scale, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, IsTabStop = true };
-        ToolTipService.SetToolTip(avatar, Ui.T("mochi.tap.hint"));
-        avatar.Children.Add(new TextBlock { Text = StageEmoji(ViewModel.Stage), FontSize = 92 * scale, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-
-        var isNight = DateTime.Now.Hour >= 20 || DateTime.Now.Hour < 6;
-        var reaction = MochiInteractionEngine.React(_mochiTaps, _dayProgress, _isPerfectDay, isNight);
-        var exprBadge = new Border
-        {
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(7, 3, 7, 3),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(180, 255, 255, 255)),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new TextBlock { Text = reaction.Emoji, FontSize = 18 }
-        };
-
-        foreach (var (slot, accessory) in _wardrobe.Worn)
-        {
-            avatar.Children.Add(new TextBlock
-            {
-                Text = accessory.Emoji,
-                FontSize = (slot == AccessorySlot.Head ? 52 : 40) * scale,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = slot switch { AccessorySlot.Head => VerticalAlignment.Top, AccessorySlot.Face => VerticalAlignment.Center, _ => VerticalAlignment.Bottom },
-                Margin = slot switch { AccessorySlot.Head => new Thickness(0, -14 * scale, 0, 0), AccessorySlot.Face => new Thickness(0, 14 * scale, 0, 0), _ => new Thickness(0, 0, 0, -6 * scale) }
-            });
-        }
-        avatar.Children.Add(exprBadge);
-
-        var worn = _wardrobe.Worn.Count == 0 ? string.Empty : ", " + string.Join(", ", _wardrobe.Worn.Values.Select(a => Ui.T("accessory." + a.Id)));
-        AutomationProperties.SetName(avatar, $"{ViewModel.Name}, {Ui.T("stage." + ViewModel.Stage.ToString().ToLowerInvariant())}{worn}");
-        content.Children.Add(avatar);
-
-        var info = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(new TextBlock { Text = ViewModel.Name, FontFamily = Font("DisplayFont"), FontSize = 28, Foreground = White(), HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left }); 
-        info.Children.Add(new TextBlock
-        {
-            Text = $"{Ui.Loc.Format("buddy.level", ViewModel.Level)} · {Ui.T("stage." + ViewModel.Stage.ToString().ToLowerInvariant())}",
-            FontSize = 16,
-            Foreground = White(230),
-            HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left
-        });
-
-        var bubbleText = new TextBlock { Text = Ui.T(reaction.DialogueKey), FontSize = 13, Foreground = White(245), TextWrapping = TextWrapping.Wrap };
-        var bubble = new Border
-        {
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(12, 8, 12, 8),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(46, 255, 255, 255)),
-            Margin = new Thickness(0, 4, 0, 2),
-            Child = bubbleText
-        };
-        info.Children.Add(bubble);
-
-        if (reaction.IsDiscoveryUnlocked && reaction.DiscoveryKey is { } dKey)
-        {
-            var discovery = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(10, 6, 10, 6),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(65, 255, 215, 0)),
-                Child = new TextBlock
-                {
-                    Text = "🌟 " + Ui.T("mochi.discovery.title") + ": " + Ui.T(dKey),
-                    FontSize = 12,
-                    Foreground = White(),
-                    TextWrapping = TextWrapping.Wrap
-                }
-            };
-            info.Children.Add(discovery);
-        }
-
-        void PetMochi()
-        {
-            _mochiTaps++;
-            var next = MochiInteractionEngine.React(_mochiTaps, _dayProgress, _isPerfectDay, isNight);
-            ((TextBlock)exprBadge.Child).Text = next.Emoji;
-            bubbleText.Text = Ui.T(next.DialogueKey);
-            HabitGrid.WinUI.Controls.Motion.SpringPop(avatar, 0.88f);
-            HabitGrid.WinUI.Controls.Motion.SpringPop(bubble, 0.94f);
-            _ = HabitGrid.WinUI.Controls.AppSound.PlayAsync(SoundToneKind.CheckInPop);
-        }
-
-        avatar.Tapped += (_, _) => PetMochi();
-        avatar.KeyDown += (_, e) =>
-        {
-            if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
-            {
-                PetMochi();
-                e.Handled = true;
-            }
-        };
-
-        var track = new Grid { Height = 10, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(70, 255, 255, 255)), Margin = new Thickness(0, 6, 0, 0) };
-        var fill = new Border { CornerRadius = new CornerRadius(5), Background = White(), HorizontalAlignment = HorizontalAlignment.Left };
-        track.Children.Add(fill);
-        track.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * ViewModel.LevelProgress;
-        AutomationProperties.SetName(track, Ui.T("buddy.xp"));
-        info.Children.Add(track);
-
-        info.Children.Add(new TextBlock
-        {
-            Text = ViewModel.Level >= 100 ? Ui.T("buddy.maxlevel") : Ui.Loc.Format("buddy.xp", ViewModel.XpIntoLevel, ViewModel.XpForNextLevel),
-            FontSize = 13,
-            Foreground = White(220)
-        });
-
-        var chips = new HabitGrid.WinUI.Controls.WrapPanel { HorizontalSpacing = 10, VerticalSpacing = 8, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left };
-        chips.Children.Add(Pill("❄ " + Ui.Loc.Format("buddy.freeze", ViewModel.FreezeTokens)));
-        chips.Children.Add(Pill("🔥 " + Ui.Loc.Format("buddy.streak", ViewModel.OverallStreak)));
-        chips.Children.Add(Pill("🪙 " + Ui.Loc.Format("rewards.coins", _coins)));
-        info.Children.Add(chips);
-
-        if (vertical)
-        {
-            Grid.SetRow(info, 1);
-        }
-        else
-        {
-            Grid.SetColumn(info, 1);
-        }
-
-        content.Children.Add(info);
-        hero.Children.Add(content);
-        return hero;
-    }
-
-    /// <summary>Tủ phụ kiện (P6): bấm đeo/tháo; món chưa mở ghi rõ điều kiện; món Plus bấm vào thì mở paywall.</summary>
+    /// <summary>Tủ phụ kiện: bấm đeo/tháo; món chưa mở ghi rõ điều kiện; món Plus mở paywall.</summary>
     private UIElement BuildWardrobe()
     {
         var stack = new StackPanel { Spacing = 12 };
-        stack.Children.Add(new TextBlock { Text = Ui.T("wardrobe.title").ToUpperInvariant(), Style = Res("SectionHeader"), Margin = new Thickness(0) });
-        stack.Children.Add(new TextBlock { Text = Ui.T("wardrobe.hint"), Style = Res("BodySecondaryTextStyle"), TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = Ui.T("wardrobe.title").ToUpperInvariant(), Style = Sty("SectionHeaderStyle") });
+        stack.Children.Add(new TextBlock { Text = Ui.T("wardrobe.hint"), Style = Sty("MetricLabelStyle"), TextWrapping = TextWrapping.Wrap });
 
-        // Thanh tab kiểu segmented control: Đầu (7) | Mặt (3) | Cổ (7); mỗi tab một lưới tự xuống dòng (không còn thanh cuộn ngang).
-        var tabs = new Grid { ColumnSpacing = 4, Padding = new Thickness(4), CornerRadius = new CornerRadius(14), Background = (Brush)Application.Current.Resources["SurfaceBrush"] };
+        var tabTrack = new Border
+        {
+            Style = Sty("SubHubSegmentedBar")
+        };
+        var tabs = new Grid { ColumnSpacing = 2 };
         var slots = Enum.GetValues<AccessorySlot>();
 
         for (var i = 0; i < slots.Length; i++)
         {
             var slot = slots[i];
+            var active = slot == _slot;
             tabs.ColumnDefinitions.Add(new ColumnDefinition());
             var count = _wardrobe.Items.Count(x => x.Accessory.Slot == slot);
             var label = $"{Ui.T("wardrobe.slot." + slot)} ({count})";
-            var tab = new ToggleButton { Style = Res("ChipStyle"), Content = label, IsChecked = slot == _slot, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var tab = new Button
+            {
+                Content = label,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                MinHeight = 28,
+                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 12,
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1),
+                Background = active ? Brush("AccentTintBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderBrush = active ? Brush("BorderActiveBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Foreground = active ? Brush("AccentBrandBrush") : Brush("TextSecondaryBrush"),
+                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal
+            };
             AutomationProperties.SetName(tab, label);
             tab.Click += (_, _) =>
             {
@@ -436,14 +963,36 @@ public sealed partial class BuddyPage : Page
             tabs.Children.Add(tab);
         }
 
-        stack.Children.Add(tabs);
-        stack.Children.Add(new ItemsRepeater
-        {
-            ItemsSource = _wardrobe.Items.Where(i => i.Accessory.Slot == _slot).Select(BuildAccessoryTile).ToList(),
-            Layout = new UniformGridLayout { MinItemWidth = 124, MinItemHeight = 136, MinColumnSpacing = 10, MinRowSpacing = 10, ItemsStretch = UniformGridLayoutItemsStretch.Fill, MaximumRowsOrColumns = 4 }
-        });
+        tabTrack.Child = tabs;
+        stack.Children.Add(tabTrack);
 
-        return new Border { Style = Res("GlassCard"), Child = stack };
+        var slotItems = _wardrobe.Items.Where(i => i.Accessory.Slot == _slot).Select(BuildAccessoryTile).ToList();
+        if (slotItems.Count == 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = Ui.Loc.Language == "vi" ? "Chưa có phụ kiện ở mục này." : "No accessories in this slot yet.",
+                Style = Sty("BodySecondaryTextStyle")
+            });
+        }
+        else
+        {
+            stack.Children.Add(new ItemsRepeater
+            {
+                ItemsSource = slotItems,
+                Layout = new UniformGridLayout
+                {
+                    MinItemWidth = 124,
+                    MinItemHeight = 122,
+                    MinColumnSpacing = 8,
+                    MinRowSpacing = 8,
+                    ItemsStretch = UniformGridLayoutItemsStretch.Fill,
+                    MaximumRowsOrColumns = 4
+                }
+            });
+        }
+
+        return stack;
     }
 
     private UIElement BuildAccessoryTile(WardrobeItem item)
@@ -458,17 +1007,34 @@ public sealed partial class BuddyPage : Page
             _ => Ui.T("wardrobe.unlock.plus")
         };
 
-        var text = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = item.Owned ? a.Emoji : "🔒", FontSize = 32, HorizontalAlignment = HorizontalAlignment.Center, Opacity = item.Owned ? 1 : 0.6 });
-        text.Children.Add(new TextBlock { Text = name, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
+        var text = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        if (item.Owned)
+        {
+            text.Children.Add(BuildTintedCircleIcon(AccessoryGlyph(a), 36, 16, muted: !item.Equipped));
+        }
+        else
+        {
+            text.Children.Add(BuildTintedCircleIcon("\uE72E", 36, 15, muted: true));
+        }
+
+        text.Children.Add(new TextBlock
+        {
+            Text = name,
+            FontSize = 12.5,
+            FontWeight = item.Equipped ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = item.Owned ? Brush("TextPrimaryBrush") : Brush("TextSecondaryBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center
+        });
         text.Children.Add(new TextBlock
         {
             Text = item.Equipped ? Ui.T("wardrobe.worn") : item.Owned ? string.Empty : requirement,
             FontSize = 11,
-            MaxWidth = 120,
+            MaxWidth = 118,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
-            Foreground = item.Equipped ? (Brush)Application.Current.Resources["AccentBrandBrush"] : (Brush)Application.Current.Resources["TextMutedBrush"]
+            Foreground = item.Equipped ? Brush("AccentBrandBrush") : Brush("TextMutedBrush")
         });
 
         var button = new Button
@@ -479,17 +1045,17 @@ public sealed partial class BuddyPage : Page
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(8, 10, 8, 10),
-            CornerRadius = new CornerRadius(16),
-            Background = item.Equipped ? (Brush)Application.Current.Resources["Surface2Brush"] : (Brush)Application.Current.Resources["CardIdleBrush"],
-            BorderBrush = item.Equipped ? (Brush)Application.Current.Resources["AccentBrandBrush"] : (Brush)Application.Current.Resources["StrokeSubtleBrush"],
-            BorderThickness = new Thickness(item.Equipped ? 2 : 1)
+            CornerRadius = new CornerRadius(12),
+            Background = item.Equipped ? Brush("AccentTintBrush") : OpaqueInsetBrush(),
+            BorderBrush = item.Equipped ? Brush("BorderActiveBrush") : Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(button, $"{name}, {(item.Equipped ? Ui.T("wardrobe.worn") : item.Owned ? string.Empty : requirement)}");
         button.Click += async (_, _) =>
         {
             if (!item.Owned && a.Unlock is AccessoryUnlockKind.Plus or AccessoryUnlockKind.Seasonal)
             {
-                await PaywallDialog.ShowAsync(XamlRoot, HabitGrid.Presentation.ViewModels.PaywallSource.Menu);
+                await PaywallDialog.ShowAsync(XamlRoot, PaywallSource.Menu);
             }
 
             await App.Host.Get<BuddyWardrobeService>().ToggleAsync(a.Id);
@@ -497,6 +1063,7 @@ public sealed partial class BuddyPage : Page
             var rewardService = App.Host.Get<RewardService>();
             _coins = await rewardService.GetBalanceAsync();
             _rewards = await rewardService.GetRewardsAsync();
+            PlayTactilePetAudio(excited: false);
             Build();
         };
         return button;
@@ -516,10 +1083,40 @@ public sealed partial class BuddyPage : Page
         var name = badge.Hidden ? Ui.T("badge.secret.name") : Ui.T($"badge.{badge.Id}.name");
         var description = badge.Hidden ? Ui.T("badge.secret.desc") : Ui.T($"badge.{badge.Id}.desc");
 
-        var icon = new TextBlock { Text = badge.Hidden ? "❓" : GroupEmoji(badge.Group), FontSize = 30, VerticalAlignment = VerticalAlignment.Center };
-        // Tiêu đề tối đa 2 dòng thay vì cắt "..." ("Ngày hoàn hả...", "Chiến binh cu...").
-        var title = new TextBlock { Text = name, Style = Res("CardTitleTextStyle"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, LineHeight = 22 };
-        var body = new TextBlock { Text = description, Style = Res("BodySecondaryTextStyle"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+        var iconFrame = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(17),
+            Background = badge.Unlocked ? Brush("AccentTintBrush") : Brush("Surface2Brush"),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new FontIcon
+            {
+                Glyph = badge.Hidden ? "\uE897" : GroupGlyph(badge.Group),
+                FontSize = 15,
+                Foreground = badge.Unlocked ? Brush("AccentBrandBrush") : Brush("TextMutedBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+
+        var title = new TextBlock
+        {
+            Text = name,
+            Style = Sty("CardTitleTextStyle"),
+            FontSize = 13.5,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var body = new TextBlock
+        {
+            Text = description,
+            Style = Sty("MetricLabelStyle"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
 
         var text = new StackPanel { Spacing = 2 };
         text.Children.Add(title);
@@ -529,71 +1126,69 @@ public sealed partial class BuddyPage : Page
         {
             if (badge.TierCount > 1)
             {
-                text.Children.Add(new TextBlock { Text = Ui.T($"badge.tier.{Math.Clamp(badge.Tier, 1, 3)}"), FontSize = 12, Foreground = (Brush)Application.Current.Resources["AccentBrandBrush"] });
+                text.Children.Add(new TextBlock
+                {
+                    Text = Ui.T($"badge.tier.{Math.Clamp(badge.Tier, 1, 3)}"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brush("AccentBrandBrush")
+                });
             }
         }
         else if (!badge.Hidden)
         {
-            // Chỉ huy hiệu thường mới hiện tiến độ; huy hiệu bí mật không lộ điều kiện.
-            text.Children.Add(new TextBlock
+            var prog = new TextBlock
             {
                 Text = Ui.Loc.Format("badge.progress", Math.Min(badge.Progress, badge.Target), badge.Target),
-                FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"]
-            });
+                FontSize = 11,
+                Foreground = Brush("TextMutedBrush")
+            };
+            Typography.SetNumeralAlignment(prog, FontNumeralAlignment.Tabular);
+            text.Children.Add(prog);
         }
 
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.Children.Add(icon);
+        row.Children.Add(iconFrame);
         Grid.SetColumn(text, 1);
         row.Children.Add(text);
 
         var card = new Border
         {
-            Style = Res2("CardBorder"),
+            Background = badge.Unlocked ? Brush("BentoModuleBrush") : OpaqueInsetBrush(),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 11, 12, 11),
             Child = row,
-            Opacity = badge.Unlocked ? 1 : 0.55,
-            BorderBrush = badge.Unlocked ? (Brush)Application.Current.Resources["AccentGradientBrush"] : (Brush)Application.Current.Resources["StrokeSubtleBrush"],
-            BorderThickness = new Thickness(badge.Unlocked ? 1.5 : 1)
+            Opacity = badge.Unlocked ? 1 : 0.72,
+            BorderBrush = badge.Unlocked ? Brush("BorderActiveBrush") : Brush("StrokeSubtleBrush"),
+            BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(card, $"{name}. {description}");
         return card;
     }
 
-    private static Border Pill(string text) => new()
+    private static string AccessoryGlyph(BuddyAccessory accessory) => accessory.Slot switch
     {
-        CornerRadius = new CornerRadius(14),
-        Padding = new Thickness(12, 5, 12, 5),
-        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 255, 255, 255)),
-        Child = new TextBlock { Text = text, Foreground = White(), FontSize = 13 }
+        AccessorySlot.Head => "\uE734",
+        AccessorySlot.Face => "\uE890",
+        AccessorySlot.Neck => "\uE7B8",
+        _ => "\uE735"
     };
 
-    private static SolidColorBrush White(byte alpha = 255) => new(Windows.UI.Color.FromArgb(alpha, 255, 255, 255));
-
-    private static FontFamily Font(string key) => (FontFamily)Application.Current.Resources[key];
-
-    private static Style Res(string key) => (Style)Application.Current.Resources[key];
-
-    private static Style Res2(string key) => (Style)Application.Current.Resources[key];
-
-    private static string StageEmoji(BuddyStage stage) => stage switch
+    private static string GroupGlyph(string group) => group switch
     {
-        BuddyStage.Egg => "🥚",
-        BuddyStage.Baby => "🐣",
-        BuddyStage.Teen => "🐥",
-        BuddyStage.Adult => "🦉",
-        _ => "🐉"
+        "start" => "\uE734",
+        "streak" => "\uECAD",
+        "volume" => "\uE7B8",
+        "time" => "\uE823",
+        "discovery" => "\uE707",
+        _ => "\uE735"
     };
 
-    private static string GroupEmoji(string group) => group switch
-    {
-        "start" => "⭐",
-        "streak" => "🔥",
-        "volume" => "📦",
-        "time" => "⏰",
-        "discovery" => "🧭",
-        _ => "🏅"
-    };
+    private static Style Sty(string key) => (Style)Application.Current.Resources[key];
+
+    private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+
+    private static CornerRadius Radius(string key) => (CornerRadius)Application.Current.Resources[key];
 }

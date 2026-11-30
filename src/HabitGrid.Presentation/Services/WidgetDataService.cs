@@ -44,6 +44,7 @@ public sealed class WidgetDataService
     private readonly ChallengeService _challenges;
     private readonly WeeklyRecapService _weekly;
     private readonly IDayProvider _days;
+    private readonly RollingLogCache? _logCache;
     private readonly IScheduleCalculator _schedule = new ScheduleCalculator();
 
     public WidgetDataService(
@@ -53,7 +54,8 @@ public sealed class WidgetDataService
         BuddyWardrobeService wardrobe,
         ChallengeService challenges,
         WeeklyRecapService weekly,
-        IDayProvider days)
+        IDayProvider days,
+        RollingLogCache? logCache = null)
     {
         _habits = habits ?? throw new ArgumentNullException(nameof(habits));
         _logs = logs ?? throw new ArgumentNullException(nameof(logs));
@@ -62,7 +64,16 @@ public sealed class WidgetDataService
         _challenges = challenges ?? throw new ArgumentNullException(nameof(challenges));
         _weekly = weekly ?? throw new ArgumentNullException(nameof(weekly));
         _days = days ?? throw new ArgumentNullException(nameof(days));
+        _logCache = logCache;
     }
+
+    private Task<IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>>> LoadLogsAsync(
+        IReadOnlyCollection<Guid> habitIds,
+        DateOnly today,
+        CancellationToken ct) =>
+        _logCache is not null
+            ? _logCache.GetForHabitsAsync(habitIds, today, ct)
+            : _logs.GetAllForHabitsAsync(habitIds, ct);
 
     public async Task<BuddyWidgetData> BuddyAsync(CancellationToken ct = default)
     {
@@ -82,12 +93,9 @@ public sealed class WidgetDataService
         var need = Math.Max(1, ceiling - floor);
 
         // Chuỗi tổng: cùng công thức với ô "ngày liên tiếp" của trang Hôm nay.
-        var allLogs = new List<DayLog>();
-
-        foreach (var habit in await _habits.GetAllActiveAsync(ct))
-        {
-            allLogs.AddRange(await _logs.GetAllForHabitAsync(habit.Id, ct));
-        }
+        var activeHabits = await _habits.GetAllActiveAsync(ct);
+        var logsByHabit = await LoadLogsAsync(activeHabits.Select(h => h.Id).ToList(), today, ct);
+        var allLogs = logsByHabit.Values.SelectMany(l => l).ToList();
 
         var streak = HabitGrid.Core.Domain.Streaks.OverallStreak.Compute(allLogs, today);
 
@@ -103,9 +111,10 @@ public sealed class WidgetDataService
         var perHabit = new Dictionary<Guid, int>();
         int due = 0, done = 0;
 
+        var logsByHabit = await LoadLogsAsync(habits.Select(h => h.Id).ToList(), today, ct);
         foreach (var habit in habits)
         {
-            var logs = await _logs.GetAllForHabitAsync(habit.Id, ct);
+            var logs = logsByHabit.TryGetValue(habit.Id, out var list) ? list : [];
             all.AddRange(logs);
             perHabit[habit.Id] = streaks.Calculate(habit, logs, today).Current;
             var latest = InsightsCalculator.Latest(logs);
@@ -163,9 +172,10 @@ public sealed class WidgetDataService
         var streaks = new StreakCalculator(DayOfWeek.Monday, _schedule);
         var rows = new List<MultiGridRow>();
 
+        var logsByHabit = await LoadLogsAsync(habits.Select(h => h.Id).ToList(), today, ct);
         foreach (var habit in habits)
         {
-            var logs = await _logs.GetAllForHabitAsync(habit.Id, ct);
+            var logs = logsByHabit.TryGetValue(habit.Id, out var list) ? list : [];
             var latest = InsightsCalculator.Latest(logs);
             var cells = new List<int>(MultiGridWeeks * 7);
 

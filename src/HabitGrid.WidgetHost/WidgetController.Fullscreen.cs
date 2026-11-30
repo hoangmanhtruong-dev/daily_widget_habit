@@ -14,6 +14,7 @@ public sealed partial class WidgetController
 {
     private readonly FullscreenGate _fullscreenGate = new(showAfter: 2);
     private readonly DispatcherTimer _fullscreenTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _focusHiddenByFullscreen;
 
     /// <summary>Bộ phát hiện app toàn màn hình (thay được trong tự kiểm tra).</summary>
     public IFullscreenDetector Fullscreen { get; set; } = new WindowsFullscreenDetector();
@@ -27,11 +28,11 @@ public sealed partial class WidgetController
         _fullscreenTimer.Start();
     }
 
-    /// <summary>Đo một lần và ẩn/hiện widget nếu trạng thái đổi (cũng dùng cho tự kiểm tra).</summary>
+    /// <summary>Đo một lần và ẩn/hiện widget (kể cả Focus mini-player luôn nổi trên cùng) nếu trạng thái đổi.</summary>
     public void CheckFullscreen()
     {
-        var topmost = _appliedPin == PinChoice.Top;
-        var changed = _fullscreenGate.Update(topmost && Fullscreen.IsFullscreenAppActive());
+        var anyTopmost = _appliedPin == PinChoice.Top || (FocusWindow is { IsVisible: true }) || _focusHiddenByFullscreen;
+        var changed = _fullscreenGate.Update(anyTopmost && Fullscreen.IsFullscreenAppActive());
 
         // Đang ẩn thì ẩn luôn cả cửa sổ mới dựng lại trong lúc đó.
         if (changed || _fullscreenGate.Suppressed)
@@ -43,7 +44,7 @@ public sealed partial class WidgetController
     /// <summary>Mọi cửa sổ widget đang quản lý.</summary>
     private IEnumerable<Window> AllWidgetWindows()
     {
-        foreach (var window in new Window?[] { _todayList, _momentWidget, _hub })
+        foreach (var window in new Window?[] { _todayList, _momentWidget, _hub, _timeOfDayWidget, _momentumWidget })
         {
             if (window is not null)
             {
@@ -67,15 +68,38 @@ public sealed partial class WidgetController
     {
         var show = _visible && !_fullscreenGate.Suppressed;
 
-        foreach (var window in AllWidgetWindows())
+        if (_appliedPin == PinChoice.Top || !_visible || !FullscreenSuppressed)
         {
-            if (show && !window.IsVisible)
+            foreach (var window in AllWidgetWindows())
             {
-                window.Show();
+                if (show && !window.IsVisible)
+                {
+                    window.Show();
+                }
+                else if (!show && window.IsVisible)
+                {
+                    window.Hide();
+                }
             }
-            else if (!show && window.IsVisible)
+        }
+
+        if (FocusWindow is { } focus)
+        {
+            if (_fullscreenGate.Suppressed)
             {
-                window.Hide();
+                if (focus.IsVisible)
+                {
+                    _focusHiddenByFullscreen = true;
+                    focus.Hide();
+                }
+            }
+            else if (_focusHiddenByFullscreen)
+            {
+                _focusHiddenByFullscreen = false;
+                if (_visible && !focus.IsVisible)
+                {
+                    focus.Show();
+                }
             }
         }
     }

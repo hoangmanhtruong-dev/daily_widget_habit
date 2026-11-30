@@ -61,25 +61,59 @@ public static class Program
             return PackageCheck(dbPath);
         }
 
+        HostLog.Initialize(dataDir);
+        var mode = selfTest ? "selftest" : args.Length == 0 ? "normal" : string.Join(' ', args);
+        HostLog.Info($"Start ({mode}), version {typeof(Program).Assembly.GetName().Version}, data {dataDir}");
+        RegisterGlobalErrorHandlers();
+
         // Một WidgetHost cho mỗi thư mục dữ liệu.
-        var key = "HabitGrid.WidgetHost." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dataDir)))[..12];
-        using var mutex = new Mutex(true, key, out var isFirst);
+        using var mutex = new Mutex(true, HabitGrid.Core.Services.WidgetHostInstance.MutexName(dataDir), out var isFirst);
 
         if (!isFirst)
         {
+            HostLog.Info("Another WidgetHost already owns this data folder; exiting.");
             return 0;
         }
 
         // Chưa có CSDL v3 (app chính chưa chạy lần nào): không tự tạo, thoát im lặng.
         if (!File.Exists(dbPath))
         {
+            HostLog.Info("No database yet; exiting.");
             return selfTest ? 3 : 0;
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var exitReason = "unknown";
+
+        void ShutdownFor(string reason)
+        {
+            exitReason = reason;
+            app.Shutdown();
+        }
+
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            // Giống app chính: ghi log và giữ widget sống thay vì tắt im lặng.
+            HostLog.Error("DispatcherUnhandledException", e.Exception);
+            e.Handled = true;
+        };
+        app.SessionEnding += (_, e) =>
+        {
+            exitReason = $"session ending ({e.ReasonSessionEnding})";
+            HostLog.Info($"Session ending: {e.ReasonSessionEnding}");
+        };
+        app.Exit += (_, e) => HostLog.Info($"Exit: {exitReason} (code {e.ApplicationExitCode})");
         var database = HabitGridV3.Open(dbPath);
         var settings = new AppSettings(new MemorySettings());
-        var controller = new WidgetController(database) { EditMode = () => settings.EditMode, OpenMainApp = OpenMainApp, DataDir = dataDir, DefaultPin = selfTest ? HabitGrid.Core.Domain.Widgets.PinChoice.Desktop : HabitGrid.Core.Domain.Widgets.PinChoices.Default, DefaultLayout = selfTest ? HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Separate : HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Hub };
+        var controller = new WidgetController(database)
+        {
+            EditMode = () => settings.EditMode,
+            OpenMainApp = OpenMainApp,
+            ShutdownRequested = () => app.Dispatcher.Invoke(() => ShutdownFor("ipc erase")),
+            DataDir = dataDir,
+            DefaultPin = selfTest ? HabitGrid.Core.Domain.Widgets.PinChoice.Desktop : HabitGrid.Core.Domain.Widgets.PinChoices.Default,
+            DefaultLayout = selfTest ? HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Separate : HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Hub
+        };
         var started = false;
         var pendingToasts = new List<ToastArguments>();
 
@@ -120,7 +154,7 @@ public static class Program
                 if (shotsArg is not null)
                 {
                     exitCode = await ShotMaker.RunAsync(controller, shotsArg["--shots=".Length..].Trim('"'), HostText.IsVietnamese ? "vi" : "en");
-                    app.Shutdown();
+                    ShutdownFor($"shots done ({exitCode})");
                     return;
                 }
 
@@ -129,26 +163,37 @@ public static class Program
                     exitCode = explorerTest
                         ? await SelfTest.RunExplorerRestartAsync(controller, dbPath)
                         : await SelfTest.RunAsync(controller, dbPath);
-                    app.Shutdown();
+                    ShutdownFor($"selftest done ({exitCode})");
                     return;
                 }
 
-                var tray = new HabitGrid.App.SystemTrayManager(
-                    settings,
+                HostLog.Info("Widgets started");
+
+                var tray = new HabitGrid.Platform.Desktop.SystemTrayManager(
+                    () => settings.EditMode,
+                    edit =>
+                    {
+                        settings.EditMode = edit;
+                        controller.ApplyEditMode(edit);
+                    },
                     OpenMainApp,
                     OpenMainApp,
                     controller.ToggleVisibility,
-                    () => app.Shutdown());
+                    () => ShutdownFor("tray exit"),
+                    () => controller.IsDiscreet,
+                    () => _ = app.Dispatcher.InvokeAsync(controller.ToggleDiscreetModeAsync));
                 app.Exit += (_, _) => tray.Dispose();
 
                 Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
                 {
                     if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
                     {
+                        HostLog.Info("Power: suspend");
                         app.Dispatcher.InvokeAsync(controller.OnSuspendAsync);
                     }
                     else if (e.Mode == Microsoft.Win32.PowerModes.Resume)
                     {
+                        HostLog.Info("Power: resume");
                         app.Dispatcher.InvokeAsync(controller.OnResumeAsync);
                     }
                 };
@@ -163,9 +208,9 @@ public static class Program
             }
             catch (Exception ex)
             {
-                Log(dataDir, ex);
+                HostLog.Error("Startup failed", ex);
                 exitCode = 2;
-                app.Shutdown();
+                ShutdownFor("startup failed");
             }
         };
 
@@ -173,6 +218,20 @@ public static class Program
         controller.Dispose();
         database.Dispose();
         return exitCode;
+    }
+
+    private static void RegisterGlobalErrorHandlers()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            HostLog.Error($"AppDomain.UnhandledException (terminating={e.IsTerminating})", e.ExceptionObject as Exception);
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            HostLog.Error("UnobservedTaskException", e.Exception);
+            e.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => HostLog.Info($"Process exit (code {Environment.ExitCode})");
     }
 
     /// <summary>
@@ -207,8 +266,61 @@ public static class Program
         }
     }
 
+    [System.Runtime.InteropServices.ComImport]
+    [System.Runtime.InteropServices.Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D")]
+    [System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IApplicationActivationManager
+    {
+        IntPtr ActivateApplication(
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string appUserModelId,
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string? arguments,
+            uint options,
+            out uint processId);
+    }
+
     private static void OpenMainApp()
     {
+        // Khi đóng gói MSIX: kích hoạt trực tiếp qua COM ApplicationActivationManager đúng AUMID "!App" (đưa cửa sổ lên foreground,
+        // giữ chuẩn Taskbar/Package Identity; không gọi thẳng EXE trong WindowsApps để tránh lệch AUMID của tiến trình Widgets).
+        if (HabitGrid.Core.Services.PackageIdentity.IsPackaged)
+        {
+            _ = Task.Run(() =>
+            {
+                if (HabitGrid.Core.Services.PackageIdentity.FamilyName is { Length: > 0 } family)
+                {
+                    try
+                    {
+                        var clsid = new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C");
+                        var type = Type.GetTypeFromCLSID(clsid);
+                        if (type is not null)
+                        {
+                            var manager = (IApplicationActivationManager)Activator.CreateInstance(type)!;
+                            manager.ActivateApplication($"{family}!App", null, 0, out _);
+                            return;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        HostLog.Error("COM ActivateApplication failed, falling back to habitgrid.exe", ex);
+                    }
+                }
+
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("habitgrid.exe")
+                    {
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    HostLog.Error("Failed to launch packaged AppExecutionAlias habitgrid.exe", ex);
+                }
+            });
+
+            return;
+        }
+
         foreach (var candidate in new[]
         {
             Path.Combine(AppContext.BaseDirectory, "HabitGrid.WinUI.exe"),
@@ -220,20 +332,6 @@ public static class Program
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(candidate) { UseShellExecute = true });
                 return;
             }
-        }
-    }
-
-    private static void Log(string dataDir, Exception ex)
-    {
-        try
-        {
-            var dir = Path.Combine(dataDir, "logs");
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(Path.Combine(dir, "widgethost.log"), $"{DateTime.Now:HH:mm:ss} {ex}\n");
-        }
-        catch
-        {
-            // Không để việc ghi log làm hỏng tiến trình.
         }
     }
 }

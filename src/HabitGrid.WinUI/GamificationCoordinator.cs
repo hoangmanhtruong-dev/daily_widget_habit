@@ -121,14 +121,13 @@ public sealed class GamificationCoordinator : IDisposable
 
         try
         {
-            await new ContentDialog
-            {
-                XamlRoot = root,
-                Title = title,
-                Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
-                CloseButtonText = Ui.T("celebrate.close"),
-                DefaultButton = ContentDialogButton.Close
-            }.ShowAsync();
+            await HabitGrid.WinUI.Controls.Studio.StudioDialogs.Create(
+                root,
+                title,
+                new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+                HabitGrid.WinUI.Controls.Studio.StatusKind.Success,
+                closeText: Ui.T("celebrate.close"),
+                defaultButton: ContentDialogButton.Close).ShowAsync();
         }
         finally
         {
@@ -147,15 +146,14 @@ public sealed class GamificationCoordinator : IDisposable
 
         try
         {
-            var result = await new ContentDialog
-            {
-                XamlRoot = root,
-                Title = Ui.T("freeze.ask.title"),
-                Content = new TextBlock { Text = "❄  " + Ui.Loc.Format("freeze.ask.body", plan.TokensNeeded), TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = Ui.T("freeze.use"),
-                CloseButtonText = Ui.T("freeze.skip"),
-                DefaultButton = ContentDialogButton.Primary
-            }.ShowAsync();
+            var result = await HabitGrid.WinUI.Controls.Studio.StudioDialogs.Create(
+                root,
+                Ui.T("freeze.ask.title"),
+                new TextBlock { Text = "❄  " + Ui.Loc.Format("freeze.ask.body", plan.TokensNeeded), TextWrapping = TextWrapping.Wrap },
+                HabitGrid.WinUI.Controls.Studio.StatusKind.Info,
+                primaryText: Ui.T("freeze.use"),
+                closeText: Ui.T("freeze.skip"),
+                defaultButton: ContentDialogButton.Primary).ShowAsync();
 
             if (result == ContentDialogResult.Primary)
             {

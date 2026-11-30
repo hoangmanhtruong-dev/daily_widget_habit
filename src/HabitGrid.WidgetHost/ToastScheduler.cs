@@ -53,12 +53,12 @@ public sealed class ToastScheduler
         try
         {
             var habits = await _habits.GetAllAsync();
-            var logs = new List<DayLog>();
-
-            foreach (var habit in habits.Where(h => h.IsActive && h.Kind != HabitKind.Quit))
-            {
-                logs.AddRange(await _logs.GetAllForHabitAsync(habit.Id));
-            }
+            var activeIds = habits.Where(h => h.IsActive && h.Kind != HabitKind.Quit).Select(h => h.Id).ToList();
+            var today = DateOnly.FromDateTime(nowLocal);
+            var logsByHabit = activeIds.Count > 0
+                ? await _logs.GetRangeForHabitsAsync(activeIds, today.AddDays(-60), today)
+                : new Dictionary<Guid, IReadOnlyList<DayLog>>();
+            var logs = logsByHabit.Values.SelectMany(list => list).ToList();
 
             // Thói quen chỉ đọc (vượt giới hạn Free) không được nhắc.
             var readOnly = await ReadOnlyHabits.LoadAsync(_settings);
@@ -202,7 +202,8 @@ public sealed class ToastScheduler
             return false;
         }
 
-        var all = await _logs.GetAllForHabitAsync(id);
+        var byHabit = await _logs.GetRangeForHabitsAsync([id], day.AddDays(-30), day);
+        var all = byHabit.TryGetValue(id, out var list) ? list : [];
 
         if (all.Any(l => l.Day == day && l.Status is DayStatus.Done or DayStatus.Skipped) || !DayLogRules.CanSkip(all, day))
         {

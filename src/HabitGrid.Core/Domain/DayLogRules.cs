@@ -16,15 +16,26 @@ public static class DayLogRules
         ArgumentNullException.ThrowIfNull(log);
 
         var value = Math.Max(0, log.Value);
+        var negativeValue = Math.Max(0, log.NegativeValue);
+        var completedSubsteps = NormalizeSubsteps(log.CompletedSubstepIds);
         var note = NormalizeNote(log.Note);
         var mood = log.Mood is >= 1 and <= 5 ? log.Mood : null;
 
         // Skipped/Frozen do người dùng đặt, được giữ nguyên.
+        // Với HabitKind.Dual, cho phép ghi nhận NegativeValue > 0 ngay cả khi Value == 0.
         var status = log.Status is DayStatus.Skipped or DayStatus.Frozen
             ? log.Status
             : DeriveStatus(habit, value);
 
-        return log with { Value = value, Status = status, Note = note, Mood = mood };
+        return log with
+        {
+            Value = value,
+            NegativeValue = negativeValue,
+            CompletedSubstepIds = completedSubsteps,
+            Status = status,
+            Note = note,
+            Mood = mood
+        };
     }
 
     /// <summary>Suy ra trạng thái từ giá trị (không xét Skipped/Frozen).</summary>
@@ -95,5 +106,25 @@ public static class DayLogRules
 
         var trimmed = note.Trim();
         return trimmed.Length > DayLog.MaxNoteLength ? trimmed[..DayLog.MaxNoteLength] : trimmed;
+    }
+
+    private static IReadOnlyList<Guid>? NormalizeSubsteps(IReadOnlyList<Guid>? ids)
+    {
+        if (ids is null || ids.Count == 0)
+        {
+            return null;
+        }
+
+        var seen = new HashSet<Guid>(ids.Count);
+        var hasDuplicates = false;
+        foreach (var id in ids)
+        {
+            if (!seen.Add(id))
+            {
+                hasDuplicates = true;
+            }
+        }
+
+        return hasDuplicates ? seen.ToList() : ids;
     }
 }

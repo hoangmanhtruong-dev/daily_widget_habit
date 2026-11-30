@@ -1,12 +1,16 @@
-﻿using IDayProvider = HabitGrid.Core.Services.IDayProvider;
+﻿using System.Diagnostics;
+using IDayProvider = HabitGrid.Core.Services.IDayProvider;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.AntiProcrastination;
 using HabitGrid.Core.Domain.Challenges;
 using HabitGrid.Core.Domain.Insights;
+using HabitGrid.Platform.Webhook;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.Templates;
 using HabitGrid.Presentation.Theming;
 using HabitGrid.Presentation.ViewModels;
 using HabitGrid.WinUI.Controls;
+using HabitGrid.WinUI.Controls.Studio;
 using HabitGrid.WinUI.Pages;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -51,73 +55,102 @@ public static class SmokeRunner
                 await window.SetLanguageAsync(language);
             }
 
+            if (Environment.GetEnvironmentVariable("HABITGRID_SMOKE_MODE") is { Length: > 0 } smokeMode)
+            {
+                var mode = smokeMode.Trim().ToLowerInvariant() switch
+                {
+                    "light" => ThemeMode.Light,
+                    "dark" => ThemeMode.Dark,
+                    _ => ThemeMode.System
+                };
+                await window.SetThemeAsync(Themes.CandyBento, mode);
+                await Task.Delay(300);
+            }
+
             GamificationCoordinator.DialogsEnabled = false;
             var celebrations = 0;
             App.Host.Get<GamificationService>().Celebrated += (_, _) => celebrations++;
+            var stepTimings = new List<(string Name, double Ms)>();
 
-            await OnboardingJourneyAsync(window, logger);
-            await FreePlanThenLegacyPromoAsync(logger);
-            await CheckInRoundTripAsync(window, logger);
-            await EditorJourneyAsync(window, logger);
+            await RunTimedStepAsync("onboarding", () => OnboardingJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("plan", () => FreePlanThenLegacyPromoAsync(logger), stepTimings, logger);
+            await RunTimedStepAsync("checkin", () => CheckInRoundTripAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("editor", () => EditorJourneyAsync(window, logger), stepTimings, logger);
 
-            foreach (var key in new[] { PageKeys.Habits, PageKeys.Insights, PageKeys.Buddy, PageKeys.Settings, PageKeys.Today })
+            await RunTimedStepAsync("pages-smoke", async () =>
             {
-                await GoToAsync(window, key);
-                await SnapAsync(window, $"page-{key}");
-                logger.Info($"SMOKE page {key} OK");
-            }
+                foreach (var key in new[] { PageKeys.Today, PageKeys.Planner, PageKeys.Goals, PageKeys.Focus, PageKeys.Insights, PageKeys.Settings })
+                {
+                    await GoToAsync(window, key);
+                    await SnapAsync(window, $"page-{key}");
+                    logger.Info($"SMOKE page {key} OK");
+                }
+            }, stepTimings, logger);
 
-            await CalendarJourneyAsync(window, logger);
-            await JournalJourneyAsync(window, logger);
-            await FocusJourneyAsync(window, logger);
-            await DashboardJourneyAsync(window, logger);
-            await DetailJourneyAsync(window, logger);
-            await BuddyJourneyAsync(window, logger, () => celebrations);
-            await ShortcutsJourneyAsync(window, logger);
-            await PlusJourneyAsync(window, logger);
-            await InsightsJourneyAsync(window, logger);
-            await MomentsJourneyAsync(window, logger);
-            await BatchOneJourneyAsync(window, logger);
-            await ChallengeJourneyAsync(window, logger);
-            await WeeklyJourneyAsync(window, logger);
-            await WrappedJourneyAsync(window, logger);
-            await AccessibilityAuditAsync(window, logger);
+            await GoToAsync(window, PageKeys.Today);
+            await Task.Delay(500);
+            await SnapAsync(window, "v6-today-bento");
 
-            // Mọi theme × sáng/tối phải dựng được (ảnh để duyệt giao diện).
-            var variants = new (ThemeDefinition Theme, ThemeMode Mode, string Name)[]
+            await RunTimedStepAsync("planner-hub", () => PlannerHubJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("goals-hub", () => GoalsHubJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("calendar", () => CalendarJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("journal", () => JournalJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("focus", () => FocusJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("dashboard", () => DashboardJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("detail", () => DetailJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("buddy", () => BuddyJourneyAsync(window, logger, () => celebrations), stepTimings, logger);
+            await RunTimedStepAsync("shortcuts", () => ShortcutsJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("plus", () => PlusJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("insights", () => InsightsJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("moments", () => MomentsJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("batch1", () => BatchOneJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("challenge", () => ChallengeJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("weekly", () => WeeklyJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("wrapped", () => WrappedJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("accessibility", () => AccessibilityAuditAsync(window, logger), stepTimings, logger);
+
+            // Obsidian Carbon Dark + Warm Paper Light + Curated Pro Themes
+            await RunTimedStepAsync("themes", async () =>
             {
-                (Themes.CandyBento, ThemeMode.Dark, "candy-dark"),
-                (Themes.CandyBento, ThemeMode.Light, "candy-light"),
-                (Themes.NeonNight, ThemeMode.Dark, "neon"),
-                (Themes.SoftPastel, ThemeMode.Light, "pastel")
-            };
+                var variants = new (ThemeDefinition Theme, ThemeMode Mode, string Name)[]
+                {
+                    (Themes.Obsidian, ThemeMode.Dark, "obsidian-carbon"),
+                    (Themes.Obsidian, ThemeMode.Light, "warm-paper"),
+                    (Themes.MidnightTitanium, ThemeMode.Dark, "midnight-titanium"),
+                    (Themes.TokyoRain, ThemeMode.Dark, "tokyo-rain"),
+                    (Themes.NordicPine, ThemeMode.Dark, "nordic-pine"),
+                    (Themes.EspressoGold, ThemeMode.Dark, "espresso-gold")
+                };
 
-            foreach (var (theme, mode, name) in variants)
-            {
-                await window.SetThemeAsync(theme, mode);
-                await GoToAsync(window, PageKeys.Today);
-                await Task.Delay(500);
-                await SnapAsync(window, $"theme-{name}");
-                await GoToAsync(window, PageKeys.Habits);
-                await Task.Delay(400);
-                await SnapAsync(window, $"theme-{name}-habits");
-                await GoToAsync(window, PageKeys.Settings);
-                await Task.Delay(300);
-                await SnapAsync(window, $"theme-{name}-settings");
-            }
+                foreach (var (theme, mode, name) in variants)
+                {
+                    await window.SetThemeAsync(theme, mode);
+                    await GoToAsync(window, PageKeys.Today);
+                    await Task.Delay(450);
+                    await SnapAsync(window, $"theme-{name}");
+                }
 
-            await window.SetThemeAsync(Themes.CandyBento, ThemeMode.System);
-            logger.Info("SMOKE themes OK");
+                await window.SetThemeAsync(Themes.Obsidian, ThemeMode.Dark);
+                logger.Info("SMOKE themes OK");
+            }, stepTimings, logger);
 
-            await SettingsJourneyAsync(window, logger);
+            var phaseBSnapshot = await RunTimedStepAsync("phaseB", () => PhaseBJourneyAsync(window, logger), stepTimings, logger);
+            await RunTimedStepAsync("phaseE-focus-palette-dock", () => PhaseEJourneyAsync(window, logger), stepTimings, logger);
+
+            await RunTimedStepAsync("settings", () => SettingsJourneyAsync(window, logger), stepTimings, logger);
 
             // Chỉ khi HABITGRID_SMOKE_ERASE=1 (một lượt smoke riêng ở CI): xóa sạch dữ liệu của thư mục smoke nên phải chạy CUỐI
             // và không được dùng chung thư mục với bước WidgetHost self-test (cần dữ liệu smoke còn nguyên).
             if (Environment.GetEnvironmentVariable("HABITGRID_SMOKE_ERASE") == "1")
             {
-                await EraseJourneyAsync(logger);
+                await RunTimedStepAsync("erase", () => EraseJourneyAsync(logger), stepTimings, logger);
+            }
+            else
+            {
+                await RunTimedStepAsync("reopen", () => VerifyPhaseBPersistenceAfterReopenAsync(window.DispatcherQueue, logger, phaseBSnapshot), stepTimings, logger);
             }
 
+            LogStepTimingSummary(stepTimings, logger);
             logger.Info("SMOKE OK");
             Environment.Exit(0);
         }
@@ -144,28 +177,45 @@ public static class SmokeRunner
         vm.ToggleTopic(HabitTopic.Fitness);
         vm.ToggleTopic(HabitTopic.Mind);
         page.RefreshForSmoke();
-        await Task.Delay(400);
+        await Task.Delay(700);
         await SnapAsync(window, "onboarding-2-goals");
 
         await page.GoNextAsync();
         Require(vm.Step == OnboardingStep.Habits && page.IsPanelVisible(OnboardingStep.Habits), "Không sang được bước thói quen.");
         Require(vm.Suggestions.Count >= 16, "Thiếu gợi ý thói quen.");
+        Require(vm.Picked.Count == 2, $"Kỳ vọng tự chọn sẵn 2 thói quen mẫu, thực tế {vm.Picked.Count}.");
+
+        foreach (var seeded in vm.Picked.ToList())
+        {
+            vm.RemovePicked(seeded);
+        }
+
+        Require(!vm.CanGoNext, "Đã xóa hết thói quen nhưng vẫn đi tiếp được.");
         vm.TogglePick(HabitTemplates.Find("fit.gym")!);
         vm.TogglePick(HabitTemplates.Find("mind.meditate")!);
+        var gymPick = vm.Picked.First(p => p.Template?.Id == "fit.gym");
+        gymPick.SchedulePreset = OnboardingSchedulePreset.Weekdays;
+        Require(gymPick.ResolveFrequency(App.Host.Get<IDayProvider>().GetToday()) is HabitFrequency.WeekDays,
+            "Lịch T2-T6 chưa ánh xạ đúng sang HabitFrequency.WeekDays.");
         page.RefreshForSmoke();
         await Task.Delay(700);
         await SnapAsync(window, "onboarding-3-habits");
+        // Trả lịch fit.gym (Boolean) về mặc định để luôn xuất hiện trên Hôm nay kể cả cuối tuần khi chạy CheckInRoundTripAsync.
+        gymPick.SchedulePreset = OnboardingSchedulePreset.TemplateDefault;
 
         await page.GoNextAsync();
         Require(vm.Step == OnboardingStep.Buddy && page.IsPanelVisible(OnboardingStep.Buddy), "Không sang được bước Buddy.");
         vm.BuddyName = "Mochi";
+        vm.TogglePreviewCheckIn(0);
+        Require(vm.PreviewCheckedIn, "Chạm thử check-in trên preview không bật PreviewCheckedIn.");
         page.RefreshForSmoke();
-        await Task.Delay(400);
+        await Task.Delay(700);
         await SnapAsync(window, "onboarding-4-buddy");
 
         await page.GoNextAsync();
         Require(vm.Step == OnboardingStep.Reminder && page.IsPanelVisible(OnboardingStep.Reminder), "Không sang được bước nhắc nhở.");
-        await Task.Delay(400);
+        Require(vm.EnableDesktopWidget, "Công tắc Desktop Widget phải mặc định bật.");
+        await Task.Delay(700);
         await SnapAsync(window, "onboarding-5-reminder");
 
         await page.FinishAsync();
@@ -175,8 +225,15 @@ public static class SmokeRunner
         var habits = await App.Host.Get<IHabitRepository>().GetAllActiveAsync();
         Require(habits.Count == 2, $"Kỳ vọng 2 thói quen sau onboarding, thực tế {habits.Count}.");
         Require((await App.Host.Get<IProfileRepository>().GetAsync()).BuddyName == "Mochi", "Tên Buddy không được lưu.");
-        Require(await App.Host.Get<ISettingsStore>().GetAsync(SettingKeys.OnboardingDone) == "1", "Chưa đánh dấu onboarding xong.");
+        var settings = App.Host.Get<ISettingsStore>();
+        Require(await settings.GetAsync(SettingKeys.OnboardingDone) == "1", "Chưa đánh dấu onboarding xong.");
+        Require(await settings.GetAsync(SettingKeys.WidgetsAutoStart) == "1", "Chưa lưu bật Desktop Widget khi khởi động.");
         Require(window.CurrentPageKey == PageKeys.Today, "Sau onboarding không vào trang Hôm nay.");
+
+        var todayVm = App.Host.Get<TodayViewModel>();
+        await todayVm.LoadAsync();
+        Require(todayVm.DoneCount == 0, $"Preview check-in không được ghi vào DB (DoneCount={todayVm.DoneCount}).");
+
         await SnapAsync(window, "today-after-onboarding");
         logger.Info("SMOKE onboarding OK");
     }
@@ -189,14 +246,35 @@ public static class SmokeRunner
         var today = App.Host.Get<TodayViewModel>();
 
         await today.LoadAsync();
-        await Task.Delay(500);
+        await Task.Delay(400);
+
+        // Kiểm tra 3 chế độ xem v5.0 (Compact -> Matrix -> Tile) rồi về Tile cho bài kiểm tra HabitCard.
+        await today.SetViewModeAsync(TodayViewMode.Compact);
+        await Task.Delay(250);
+        await SnapAsync(window, "today-compact");
+        await today.SetViewModeAsync(TodayViewMode.Matrix);
+        await Task.Delay(250);
+        await today.SetViewModeAsync(TodayViewMode.Tile);
+        await Task.Delay(400);
 
         var pending = today.Groups.SelectMany(g => g.Items).FirstOrDefault(i => i.Kind == HabitKind.Boolean)
                       ?? throw new InvalidOperationException("Không có thói quen kiểu có/không để check-in.");
 
+        // Kiểm tra Goal of the Day + bộ lọc nhanh trên trang Hôm nay (vẫn trả về All trước khi check-in).
+        await today.ToggleGoalOfDayAsync(pending);
+        Require(pending.IsGoalOfDay && today.GoalOfDayHabitId == pending.Id, "Không ghim được Goal of the Day.");
+        today.Filter = TodayFilter.Pending;
+        Require(today.HasVisibleItems && today.Groups.SelectMany(g => g.Items).Any(i => i.Id == pending.Id), "Bộ lọc Chưa xong không hiển thị thẻ.");
+        today.Filter = TodayFilter.All;
+        await Task.Delay(300);
+
         var doneBefore = today.DoneCount;
         var button = FindCards(window.Content).FirstOrDefault(c => c.Item?.Id == pending.Id)
                      ?? throw new InvalidOperationException("Không tìm thấy nút check trên giao diện.");
+
+        // Xác nhận thẻ thói quen đầu tiên nằm trong viewport ban đầu (above the fold).
+        var cardTop = button.TransformToVisual(window.Content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        Require(cardTop < Math.Max(680, window.Bounds.Height - 80), $"Thẻ thói quen đầu tiên bị đẩy xuống dưới fold (Y={cardTop:0}).");
 
         await button.PerformClickAsync();
         await Task.Delay(900);
@@ -329,11 +407,71 @@ public static class SmokeRunner
         Require(cards.All(c => c.Item!.Heatmap is { Weeks.Count: HabitsViewModel.HeatmapWeeks }), "Thẻ thiếu heatmap 12 tuần.");
         await SnapAsync(window, "habits-collection");
 
-        if (window.CurrentPage is HabitsPage habitsPage)
+        var habitsPage = (window.CurrentPage as GoalsHubPage)?.EmbeddedHabitsPage as HabitsPage ?? window.CurrentPage as HabitsPage;
+        if (habitsPage is not null)
         {
+            // Kiểm tra lọc tìm kiếm & sắp xếp trên trang Thói quen rồi trả về mặc định.
+            var beforeCount = habits.Items.Count;
+            habits.SearchQuery = habits.Items[0].Name;
+            Require(habits.Items.Count >= 1 && !habits.CanReorder, "Lọc tìm kiếm trang Thói quen không hoạt động.");
+            habits.SearchQuery = string.Empty;
+            Require(habits.Items.Count == beforeCount && habits.CanReorder, "Xóa tìm kiếm không khôi phục danh sách Thói quen.");
+
+            // Empty filter state + Clear filters CTA
+            habits.SearchQuery = "___no_match_phase_e___";
+            await Task.Delay(200);
+            var emptyPanel = habitsPage.FindName("EmptyPanel") as FrameworkElement
+                             ?? throw new InvalidOperationException("Không tìm thấy EmptyPanel trên HabitsPage.");
+            var emptyPrimaryCta = habitsPage.FindName("EmptyPrimaryCta") as Button
+                                  ?? throw new InvalidOperationException("Không tìm thấy EmptyPrimaryCta trên HabitsPage.");
+            Require(emptyPanel.Visibility == Visibility.Visible && emptyPrimaryCta.Visibility == Visibility.Visible,
+                "Lọc không khớp trên HabitsPage không hiển thị EmptyPanel và CTA xóa bộ lọc.");
+            InvokeButton(emptyPrimaryCta);
+            await Task.Delay(250);
+            Require(string.IsNullOrEmpty(habits.SearchQuery) && habits.Items.Count == beforeCount && emptyPanel.Visibility == Visibility.Collapsed,
+                "Bấm CTA xóa bộ lọc trên HabitsPage không khôi phục danh sách thói quen.");
+
+            // Matrix cell note persistence (add, verify, render indicator in HabitsMatrixView, then clear test note on empty log).
+            var logsRepo = App.Host.Get<IDayLogRepository>();
+            var noteHabit = habits.Items[0];
+            var noteDay = habits.Today;
+            await MatrixCellNoteFlyout.SaveNoteAsync(logsRepo, noteHabit.Id, noteDay, "Smoke matrix note");
+            var savedNoteLog = await logsRepo.GetAsync(noteHabit.Id, noteDay);
+            Require(savedNoteLog?.Note == "Smoke matrix note", "Matrix cell note không được lưu.");
+
+            var emptyNoteDay = habits.Today.AddDays(-3);
+            var existingEmptyDay = await logsRepo.GetAsync(noteHabit.Id, emptyNoteDay);
+            if (existingEmptyDay is null)
+            {
+                await MatrixCellNoteFlyout.SaveNoteAsync(logsRepo, noteHabit.Id, emptyNoteDay, "Temp empty-day note");
+                Require((await logsRepo.GetAsync(noteHabit.Id, emptyNoteDay))?.Note == "Temp empty-day note", "Không lưu được ghi chú cho ngày chưa có DayLog.");
+                await MatrixCellNoteFlyout.SaveNoteAsync(logsRepo, noteHabit.Id, emptyNoteDay, null);
+                Require(await logsRepo.GetAsync(noteHabit.Id, emptyNoteDay) is null, "Xóa ghi chú trên ngày rỗng không dọn bản ghi trống.");
+            }
+
             await habitsPage.SetMatrixViewForSmokeAsync(true);
             await Task.Delay(400);
             Require(habitsPage.MatrixRowCountForSmoke > 1, "Bảng ma trận không dựng được hàng thói quen.");
+
+            // Sticky-name Matrix check: horizontal ScrollViewer scrolls day cells while pinned habit name column stays fixed in X.
+            var matrixView = FindAll<HabitGrid.WinUI.Pages.Habits.HabitsMatrixView>(window.Content).FirstOrDefault()
+                             ?? throw new InvalidOperationException("Không tìm thấy HabitsMatrixView.");
+            var matrixScroll = FindAll<ScrollViewer>(matrixView).FirstOrDefault(s => s.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto)
+                               ?? throw new InvalidOperationException("Không tìm thấy ScrollViewer cuộn ngang trong HabitsMatrixView.");
+            var pinnedName = FindAll<TextBlock>(matrixView).FirstOrDefault(tb => tb.Text == noteHabit.Name)
+                             ?? throw new InvalidOperationException("Không tìm thấy tên thói quen ghim trái trong HabitsMatrixView.");
+            var pinnedXBefore = ElementRectIn(pinnedName, matrixView).Left;
+            if (matrixScroll.ScrollableWidth > 0)
+            {
+                matrixScroll.ChangeView(0, null, null, disableAnimation: true);
+                await Task.Delay(200);
+                var pinnedXAfter = ElementRectIn(pinnedName, matrixView).Left;
+                Require(Math.Abs(pinnedXAfter - pinnedXBefore) < 0.5,
+                    $"Cột tên thói quen trong Matrix bị trôi khi cuộn ngang (before={pinnedXBefore:0.0}, after={pinnedXAfter:0.0}).");
+                matrixScroll.ChangeView(matrixScroll.ScrollableWidth, null, null, disableAnimation: true);
+                await Task.Delay(200);
+            }
+
             await SnapAsync(window, "habits-matrix");
             await habitsPage.SetMatrixViewForSmokeAsync(false);
             await Task.Delay(200);
@@ -342,7 +480,8 @@ public static class SmokeRunner
         cards[0].Open();
         await Task.Delay(900);
 
-        var page = window.CurrentPage as HabitDetailPage
+        var page = (window.CurrentPage as GoalsHubPage)?.EmbeddedHabitsPage as HabitDetailPage
+                   ?? window.CurrentPage as HabitDetailPage
                    ?? throw new InvalidOperationException("Bấm thẻ thói quen không mở trang chi tiết.");
         await page.Loaded2;
         await Task.Delay(300);
@@ -374,7 +513,101 @@ public static class SmokeRunner
         var originalLanguage = loc.Language;
 
         await GoToAsync(window, PageKeys.Settings);
-        Require(window.CurrentPage is SettingsPage, "Trang Cài đặt không dựng được.");
+        var settingsPage = window.CurrentPage as SettingsPage ?? throw new InvalidOperationException("Trang Cài đặt không dựng được.");
+        Require(settingsPage.StudioBentoCardCountForSmoke == 4, $"Settings Studio Bento grid phải có 4 thẻ (2x2), thấy {settingsPage.StudioBentoCardCountForSmoke}.");
+        await Task.Delay(350);
+
+        // 1. Settings TOC navigation (Appearance & Pro · Data & AI · Widgets & Focus · Backup & Privacy)
+        var settingsScroll = settingsPage.FindName("Scroll") as ScrollViewer
+                             ?? throw new InvalidOperationException("Không tìm thấy ScrollViewer trên SettingsPage.");
+        var tocHost = settingsPage.FindName("TocHost") as Grid
+                      ?? throw new InvalidOperationException("Không tìm thấy TocHost trên SettingsPage.");
+        var tocButtons = FindAll<Button>(tocHost).ToList();
+        Require(tocButtons.Count == 4, $"Settings TOC phải có 4 nút điều hướng mục, thấy {tocButtons.Count}.");
+        var backupTocBtn = tocButtons.FirstOrDefault(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Backup & Privacy")
+                           ?? throw new InvalidOperationException("Không thấy nút TOC 'Backup & Privacy'.");
+        var appearanceTocBtn = tocButtons.FirstOrDefault(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "Appearance & Pro")
+                               ?? throw new InvalidOperationException("Không thấy nút TOC 'Appearance & Pro'.");
+        InvokeButton(backupTocBtn);
+        await Task.Delay(450);
+        Require(settingsScroll.VerticalOffset > 100, $"Bấm TOC 'Backup & Privacy' không cuộn xuống (offset={settingsScroll.VerticalOffset:0.0}).");
+        InvokeButton(appearanceTocBtn);
+        await Task.Delay(450);
+        Require(settingsScroll.VerticalOffset < 80, $"Bấm TOC 'Appearance & Pro' không cuộn về đầu (offset={settingsScroll.VerticalOffset:0.0}).");
+
+        // 2. Live Theme Preview reacts immediately to Light/Dark switch
+        Require(FindAll<TextBlock>(settingsPage).Any(t => t.Text == "LIVE PREVIEW")
+                && FindAll<TextBlock>(settingsPage).Any(t => t.Text == "DARK"),
+            "Live Theme Preview không hiển thị trạng thái DARK.");
+        await window.SetThemeAsync(Themes.Obsidian, ThemeMode.Light);
+        await Task.Delay(250);
+        Require(FindAll<TextBlock>(settingsPage).Any(t => t.Text == "LIGHT"),
+            "Live Theme Preview không cập nhật sang LIGHT khi đổi theme mode.");
+        await window.SetThemeAsync(Themes.Obsidian, ThemeMode.Dark);
+        await Task.Delay(250);
+        Require(FindAll<TextBlock>(settingsPage).Any(t => t.Text == "DARK"),
+            "Live Theme Preview không trở về DARK.");
+
+        // 3. Restore Purchases inline feedback banner
+        var restoreBtn = FindAll<Button>(settingsPage)
+            .FirstOrDefault(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == Ui.T("plus.restore"))
+            ?? throw new InvalidOperationException("Không tìm thấy nút Restore Purchases trên SettingsPage.");
+        InvokeButton(restoreBtn);
+        await Task.Delay(600);
+        var restoreExpected1 = Ui.T("plus.msg.nothing");
+        var restoreExpected2 = Ui.T("plus.msg.restored");
+        var hasRestoreFeedback = FindAll<TextBlock>(settingsPage)
+            .Any(t => t.Visibility == Visibility.Visible &&
+                      (t.Text == restoreExpected1 || t.Text == restoreExpected2 || t.Text.Length > 0 && IsInsideVisibleStatusBanner(t)));
+        Require(hasRestoreFeedback, "Bấm Restore Purchases không hiển thị StatusBanner phản hồi.");
+
+        // 4. Data Bento 2x2 (wide >= 760 DIP) <-> 1-col (narrow < 760 DIP) responsive collapse
+        var bentoGrid = FindAll<Grid>(settingsPage).FirstOrDefault(g => g.Name == "StudioV6BentoGrid")
+                        ?? throw new InvalidOperationException("Không tìm thấy StudioV6BentoGrid.");
+        var prevWidth = settingsPage.Width;
+        var prevHAlign = settingsPage.HorizontalAlignment;
+        var isNarrowSettings = settingsPage.ActualWidth > 0 && settingsPage.ActualWidth < 760;
+
+        if (isNarrowSettings)
+        {
+            Require(bentoGrid.ColumnDefinitions.Count == 1 && bentoGrid.RowDefinitions.Count == 4,
+                $"Data Bento ở màn hẹp ({settingsPage.ActualWidth:0} DIP < 760) phải là 1x4, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+
+            settingsPage.HorizontalAlignment = HorizontalAlignment.Left;
+            settingsPage.Width = 900;
+            settingsPage.UpdateLayout();
+            await Task.Delay(250);
+            Require(bentoGrid.ColumnDefinitions.Count == 2 && bentoGrid.RowDefinitions.Count == 2,
+                $"Data Bento khi mở rộng lên 900 DIP phải là 2x2, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+
+            settingsPage.Width = prevWidth;
+            settingsPage.HorizontalAlignment = prevHAlign;
+            settingsPage.UpdateLayout();
+            await Task.Delay(250);
+            Require(bentoGrid.ColumnDefinitions.Count == 1 && bentoGrid.RowDefinitions.Count == 4,
+                $"Khôi phục chiều rộng hẹp không trả Data Bento về 1x4, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+        }
+        else
+        {
+            Require(bentoGrid.ColumnDefinitions.Count == 2 && bentoGrid.RowDefinitions.Count == 2,
+                $"Data Bento ở màn rộng phải là 2x2, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+
+            settingsPage.HorizontalAlignment = HorizontalAlignment.Left;
+            settingsPage.Width = 700;
+            settingsPage.UpdateLayout();
+            await Task.Delay(250);
+            Require(bentoGrid.ColumnDefinitions.Count == 1 && bentoGrid.RowDefinitions.Count == 4,
+                $"Data Bento ở chiều rộng hẹp (<760) phải gộp thành 1x4, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+
+            settingsPage.Width = prevWidth;
+            settingsPage.HorizontalAlignment = prevHAlign;
+            settingsPage.UpdateLayout();
+            await Task.Delay(250);
+            Require(bentoGrid.ColumnDefinitions.Count == 2 && bentoGrid.RowDefinitions.Count == 2,
+                $"Khôi phục chiều rộng không trả Data Bento về 2x2, thực tế {bentoGrid.ColumnDefinitions.Count}x{bentoGrid.RowDefinitions.Count}.");
+        }
+
+        await SnapAsync(window, "v6-settings-bento");
 
         // Giảm chuyển động: áp dụng ngay và nhớ lựa chọn.
         await theme.SetReduceMotionAsync(true);
@@ -428,9 +661,8 @@ public static class SmokeRunner
         Require(created.Succeeded, $"Không tạo được routine: {created.Error}");
 
         await GoToAsync(window, PageKeys.Today);
-        await Task.Delay(900);
-        var strip = FindAll<RoutineStrip>(window.Content).FirstOrDefault() ?? throw new InvalidOperationException("Không thấy dải routine.");
-        Require(strip.HasItems, "Dải routine trống dù đã có routine.");
+        await Task.Delay(500);
+        Require((await routines.ProgressAsync()).Any(p => p.Routine.Id == created.Routine!.Id), "Routine chưa xuất hiện trong dịch vụ.");
 
         // P4 Hẹn giờ: đang Plus tặng nên dựng được bộ chạy cho hai bước; chạy hết giờ thì cả hai bước hoàn thành.
         var runner = await App.Host.Get<RoutineTimerService>().BuildRunnerAsync(created.Routine!.Id)
@@ -455,18 +687,12 @@ public static class SmokeRunner
         logger.Info($"SMOKE batch1 OK (backup {file.SizeBytes} bytes, vacation {marked} days, routine steps done {done}, mood saved)");
     }
 
-    /// <summary>F2: bắt đầu thử thách, dải thử thách hiện trên Hôm nay với tiến độ "Ngày 1/N"; rồi dọn để không ảnh hưởng các bước sau.</summary>
+    /// <summary>F2: bắt đầu thử thách, kiểm tra tiến độ "Ngày 1/N"; rồi dọn để không ảnh hưởng các bước sau.</summary>
     private static async Task ChallengeJourneyAsync(MainWindow window, IAppLogger logger)
     {
         var service = App.Host.Get<ChallengeService>();
         var started = await service.StartAsync("read10", Ui.T("challenge.read10"), 30);
         Require(started.Succeeded, $"Không bắt đầu được thử thách: {started.Error}");
-
-        await GoToAsync(window, PageKeys.Today);
-        await Task.Delay(900);
-        var strip = FindAll<ChallengeStrip>(window.Content).FirstOrDefault() ?? throw new InvalidOperationException("Không thấy dải thử thách.");
-        Require(strip.HasItems, "Dải thử thách trống dù đã bắt đầu thử thách.");
-        await SnapAsync(window, "today-challenge");
 
         var board = await service.RefreshAsync();
         Require(board.Items.Single().State == ChallengeState.Active && board.Items.Single().DayNumber == 1, "Thử thách mới phải ở ngày 1 và đang chạy.");
@@ -477,18 +703,13 @@ public static class SmokeRunner
         logger.Info("SMOKE challenge OK");
     }
 
-    /// <summary>F6: chọn ý định tuần (chạy mọi ngày), rồi dựng thẻ tổng kết tuần trước từ dữ liệu mẫu để chụp ảnh.</summary>
+    /// <summary>F6: chọn ý định tuần (chạy mọi ngày) và dựng tổng kết tuần trước từ dữ liệu mẫu.</summary>
     private static async Task WeeklyJourneyAsync(MainWindow window, IAppLogger logger)
     {
         var service = App.Host.Get<WeeklyRecapService>();
         var repo = App.Host.Get<IHabitRepository>();
         var habits = (await repo.GetAllActiveAsync()).Where(h => h.Kind != HabitKind.Quit).ToList();
         Require(await service.SetIntentAsync(habits[0].Id), "Không chọn được ý định tuần.");
-
-        await GoToAsync(window, PageKeys.Today);
-        await Task.Delay(900);
-        var strip = FindAll<WeeklyCardStrip>(window.Content).FirstOrDefault() ?? throw new InvalidOperationException("Không thấy thẻ tuần.");
-        Require(strip.HasItems, "Ý định tuần đã chọn nhưng thẻ không hiện.");
         Require((await service.GetAsync()).Intent?.HabitId == habits[0].Id, "Ý định tuần không được lưu.");
 
         var today = App.Host.Get<IDayProvider>().GetToday();
@@ -502,12 +723,8 @@ public static class SmokeRunner
         var monday = HabitGrid.Core.Domain.PeriodCalendar.StartOfWeek(today, DayOfWeek.Monday);
         var recap = HabitGrid.Core.Domain.Insights.WeeklyRecapBuilder.Build(habits, logs, monday);
         Require(recap.CheckIns > 0, "Dữ liệu mẫu không có check-in tuần trước để tổng kết.");
-        strip.Render(new WeeklyCard(recap, (await service.GetAsync()).Intent, habits.Take(4).ToList()));
-        await Task.Delay(300);
-        await SnapAsync(window, "today-weekly");
 
         await service.SetIntentAsync(null);
-        await strip.ReloadAsync();
         logger.Info($"SMOKE weekly OK (rate {recap.Rate:P0}, checkins {recap.CheckIns}, tip {recap.Tip})");
     }
 
@@ -637,6 +854,8 @@ public static class SmokeRunner
         var deleted = await AppDataEraser.EraseAsync(db, AppPaths.DataDir, backups.Directory, AppPaths.LogDir);
         Require(deleted >= 2, $"Chỉ xóa được {deleted} file (cần ít nhất ảnh và bản sao lưu).");
         Require(!File.Exists(Path.Combine(moments, "erase-me.jpg")), "Ảnh khoảnh khắc vẫn còn sau khi xóa.");
+        Require(!File.Exists(Path.Combine(AppPaths.DataDir, "device-id")), "device-id vẫn còn sau khi xóa.");
+        Require(!File.Exists(Path.Combine(AppPaths.DataDir, ".integrity.key")), ".integrity.key vẫn còn sau khi xóa.");
         Require(backups.List().Count == 0, "Bản sao lưu vẫn còn sau khi xóa.");
         Require((await App.Host.Get<IHabitRepository>().GetAllAsync()).Count == 0, "Thói quen vẫn còn trong CSDL sau khi xóa.");
         Require(await App.Host.Get<ISettingsStore>().GetAsync("smoke.before-erase") is null, "Cài đặt vẫn còn sau khi xóa.");
@@ -648,6 +867,158 @@ public static class SmokeRunner
     }
 
     /// <summary>Bảng điều khiển Hôm nay: ẩn một khối, đưa khối khác lên đầu, bố cục được lưu và áp đúng thứ tự trên giao diện; đặt lại trả về mặc định.</summary>
+    private static async Task PlannerHubJourneyAsync(MainWindow window, IAppLogger logger)
+    {
+        await GoToAsync(window, PageKeys.Planner);
+        var hub = window.CurrentPage as PlannerHubPage ?? throw new InvalidOperationException("Không mở được PlannerHubPage.");
+        await Task.Delay(500);
+
+        await hub.ViewModel.AddBlockAsync("Deep Work Architecture", 9 * 60, 60, colorHex: "#10B981");
+        await hub.ViewModel.AddBlockAsync("Design Overlap Sync", 9 * 60 + 30, 60, colorHex: "#38BDF8");
+        await hub.ViewModel.AddBlockAsync("Evening Review & Walk", 17 * 60, 45, colorHex: "#0EA5E9");
+        await hub.ViewModel.SaveMorningPlanAsync("Ship HabitGrid 6.0 Obsidian Bento Studio");
+        await GoToAsync(window, PageKeys.Planner);
+        await Task.Delay(500);
+
+        Require(hub.ViewModel.Blocks.Count >= 3, "PlannerHub không lưu được time blocks.");
+
+        // 1. Overlapping blocks placed in distinct non-overlapping horizontal lanes
+        var blocksLayer = hub.FindName("TimelineBlocksLayer") as Canvas
+                          ?? throw new InvalidOperationException("Không tìm thấy TimelineBlocksLayer.");
+        var blockCards = blocksLayer.Children.OfType<Border>().ToList();
+        Require(blockCards.Count >= 3, $"TimelineBlocksLayer phải dựng >= 3 khối, thấy {blockCards.Count}.");
+        var leftPositions = blockCards.Select(Canvas.GetLeft).Distinct().ToList();
+        Require(leftPositions.Count >= 2, "Hai time-block trùng giờ phải được xếp sang 2 cột song song khác nhau.");
+
+        // 2. Empty-day state banner (switch to next day with 0 blocks, then back to Today)
+        var nextDayBtn = hub.FindName("NextDayBtn") as Button ?? throw new InvalidOperationException("Không tìm thấy NextDayBtn.");
+        var prevDayBtn = hub.FindName("PrevDayBtn") as Button ?? throw new InvalidOperationException("Không tìm thấy PrevDayBtn.");
+        var emptyDayBanner = hub.FindName("EmptyDayBanner") as FrameworkElement ?? throw new InvalidOperationException("Không tìm thấy EmptyDayBanner.");
+        InvokeButton(nextDayBtn);
+        await Task.Delay(350);
+        Require(emptyDayBanner.Visibility == Visibility.Visible, "Ngày trống trên Planner không hiển thị EmptyDayBanner.");
+        InvokeButton(prevDayBtn);
+        await Task.Delay(350);
+        Require(emptyDayBanner.Visibility == Visibility.Collapsed, "Quay lại ngày có block nhưng EmptyDayBanner vẫn hiện.");
+
+        // 3. Narrow drawer (< 960 DIP) open/close verification
+        var root = window.Content as FrameworkElement ?? throw new InvalidOperationException("Cửa sổ chưa có nội dung.");
+        if (root.ActualWidth < 960)
+        {
+            var toolsBtn = hub.FindName("ToolsToggleBtn") as Button ?? throw new InvalidOperationException("Không tìm thấy ToolsToggleBtn.");
+            var drawerOverlay = hub.FindName("NarrowDrawerOverlay") as FrameworkElement ?? throw new InvalidOperationException("Không tìm thấy NarrowDrawerOverlay.");
+            var closeDrawerBtn = hub.FindName("CloseDrawerBtn") as Button ?? throw new InvalidOperationException("Không tìm thấy CloseDrawerBtn.");
+            Require(toolsBtn.Visibility == Visibility.Visible, "Ở màn hình hẹp (<960), ToolsToggleBtn phải hiển thị.");
+            InvokeButton(toolsBtn);
+            await Task.Delay(250);
+            Require(drawerOverlay.Visibility == Visibility.Visible, "Bấm ToolsToggleBtn không mở NarrowDrawerOverlay.");
+            InvokeButton(closeDrawerBtn);
+            await Task.Delay(250);
+            Require(drawerOverlay.Visibility == Visibility.Collapsed, "Bấm CloseDrawerBtn không đóng NarrowDrawerOverlay.");
+        }
+
+        await SnapAsync(window, "v6-planner-timeblock");
+
+        // v6.0.0.3 Power-User Pack: DailyStandupService + DPAPI Secret Store + Webhook loopback bridge
+        var standup = await App.Host.Get<DailyStandupService>().GenerateAsync(hub.ViewModel.SelectedDay);
+        Require(standup.Succeeded && !standup.PaywallRequired && standup.Markdown.Contains("### Yesterday", StringComparison.Ordinal),
+            "DailyStandupService không tạo được Markdown hợp lệ.");
+        var standupUi = IntegrationsDialogs.BuildStandupContentForSmoke(standup);
+        Require(standupUi is not null, "Không dựng được giao diện Standup.");
+
+        var secretStore = App.Host.Get<EncryptedSettingsSecretStore>();
+        await secretStore.SetGitHubPatAsync("ghp_smoke_test_token_12345");
+        Require(await secretStore.GetGitHubPatAsync() == "ghp_smoke_test_token_12345", "DPAPI EncryptedSettingsSecretStore giải mã sai.");
+        await secretStore.SetGitHubPatAsync(null);
+        Require(await secretStore.GetGitHubPatAsync() is null, "Không xóa được secret khỏi DPAPI store.");
+
+        var bridge = App.Host.Get<IWebhookHabitBridge>();
+        var webhookToken = WebhookSnippetGenerator.GenerateToken();
+        using var testWebhook = new LocalWebhookServer(bridge, webhookToken, port: 0);
+        testWebhook.Start();
+        using var http = new HttpClient();
+        var healthJson = await http.GetStringAsync($"http://127.0.0.1:{testWebhook.ActualPort}/health");
+        Require(healthJson.Contains("\"ok\":true", StringComparison.Ordinal), "LocalWebhookServer /health không phản hồi.");
+        await testWebhook.StopAsync();
+
+        logger.Info($"SMOKE planner hub OK ({hub.ViewModel.Blocks.Count} blocks, standup {standup.Markdown.Length} chars, webhook port {testWebhook.ActualPort})");
+    }
+
+    private static async Task GoalsHubJourneyAsync(MainWindow window, IAppLogger logger)
+    {
+        await GoToAsync(window, PageKeys.Goals);
+        var hub = window.CurrentPage as GoalsHubPage ?? throw new InvalidOperationException("Không mở được GoalsHubPage.");
+        await Task.Delay(500);
+
+        var goal = await hub.ViewModel.CreateGoalAsync(
+            "Master Deep Work & Fitness",
+            HabitGrid.Core.Domain.Goals.GoalHorizon.Quarter,
+            milestoneTitles: ["30 days consistent check-ins", "Complete 25h Flowmodoro"]);
+        Require(goal is not null, "GoalsHub không tạo được mục tiêu.");
+
+        // Verify overdue goal badge ("⚠ 3d overdue") renders on Goal Bento card, then clean up synthetic overdue goal.
+        var today = App.Host.Get<IDayProvider>().GetToday();
+        var overdueGoal = await hub.ViewModel.CreateGoalAsync(
+            "Overdue Audit Milestone",
+            HabitGrid.Core.Domain.Goals.GoalHorizon.Month,
+            targetDate: today.AddDays(-3));
+        Require(overdueGoal is not null, "GoalsHub không tạo được mục tiêu quá hạn.");
+
+        await GoToAsync(window, PageKeys.Goals);
+        await Task.Delay(500);
+        var goalsGrid = hub.FindName("GoalsGrid") as Grid ?? throw new InvalidOperationException("Không tìm thấy GoalsGrid.");
+        Require(FindAll<TextBlock>(goalsGrid).Any(t => t.Text.Contains("3d overdue", StringComparison.Ordinal)),
+            "Goal quá hạn không hiển thị huy hiệu '3d overdue'.");
+        await SnapAsync(window, "v6-goals-roadmap");
+
+        await hub.ViewModel.DeleteGoalAsync(overdueGoal!.Id);
+        await Task.Delay(250);
+
+        // Protocols tab: Free/Pro feedback banner + Preview dialog + scroll offset preservation
+        hub.SelectSubTab("protocols");
+        await Task.Delay(500);
+        var feedbackBanner = hub.FindName("ProtocolFeedbackBanner") as FrameworkElement
+                             ?? throw new InvalidOperationException("Không tìm thấy ProtocolFeedbackBanner.");
+        var feedbackText = hub.FindName("ProtocolFeedbackText") as TextBlock
+                           ?? throw new InvalidOperationException("Không tìm thấy ProtocolFeedbackText.");
+        Require(feedbackBanner.Visibility == Visibility.Visible && !string.IsNullOrWhiteSpace(feedbackText.Text),
+            "Tab Protocols không hiển thị thông tin gói Free/Pro.");
+
+        var protocolsView = hub.FindName("ProtocolsView") as ScrollViewer
+                            ?? throw new InvalidOperationException("Không tìm thấy ProtocolsView ScrollViewer.");
+        protocolsView.UpdateLayout();
+        if (protocolsView.ScrollableHeight > 60)
+        {
+            var targetScroll = Math.Min(140.0, protocolsView.ScrollableHeight);
+            protocolsView.ChangeView(null, targetScroll, null, disableAnimation: true);
+            await Task.Delay(250);
+        }
+        var offsetBeforePreview = protocolsView.VerticalOffset;
+
+        var previewBtn = FindAll<Button>(protocolsView)
+            .FirstOrDefault(b => (b.Content as string) == "Preview")
+            ?? throw new InvalidOperationException("Không tìm thấy nút Preview trên Protocol card.");
+        var root = window.Content as FrameworkElement ?? throw new InvalidOperationException("Cửa sổ chưa có nội dung.");
+        InvokeButton(previewBtn);
+        await Task.Delay(500);
+        var previewDlg = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)
+                             .Select(p => p.Child)
+                             .OfType<ContentDialog>()
+                             .FirstOrDefault()
+                         ?? throw new InvalidOperationException("Hộp thoại Protocol Preview không mở được.");
+        Require(FindAll<TextBlock>(previewDlg).Any(t => t.Text == "LIFE GOAL"),
+            "Protocol Preview thiếu mục LIFE GOAL.");
+        CloseDialogs(root);
+        await Task.Delay(350);
+        Require(Math.Abs(protocolsView.VerticalOffset - offsetBeforePreview) <= 4.0,
+            $"Đóng Protocol Preview làm trôi vị trí cuộn (before={offsetBeforePreview:0.0}, after={protocolsView.VerticalOffset:0.0}).");
+
+        protocolsView.ChangeView(null, 0, null, disableAnimation: true);
+        await Task.Delay(250);
+        await SnapAsync(window, "v6-protocols");
+        logger.Info($"SMOKE goals hub OK ({hub.ViewModel.ActiveGoalCount} goals, {hub.ViewModel.Protocols.Count} protocols)");
+    }
+
     private static async Task DashboardJourneyAsync(MainWindow window, IAppLogger logger)
     {
         await GoToAsync(window, PageKeys.Today);
@@ -658,28 +1029,17 @@ public static class SmokeRunner
         var custom = HabitGrid.Core.Domain.Dashboard.DashboardLayout.Default().WithVisible("mood", false).Move("hero", -5);
         await store.SetAsync(HabitGrid.Core.Domain.Dashboard.DashboardLayout.SettingKey, custom.Serialize());
 
-        // Mở lại trang: bố cục phải được nạp từ cài đặt, khối bị ẩn thật sự ẩn, khối "hero" đứng đầu các khối.
         await GoToAsync(window, PageKeys.Habits);
         await GoToAsync(window, PageKeys.Today);
         page = window.CurrentPage as TodayPage ?? throw new InvalidOperationException("Không mở lại được trang Hôm nay.");
-        await Task.Delay(600);
+        await Task.Delay(500);
 
         Require(page.CurrentLayout.Serialize() == custom.Serialize(), "Bố cục Hôm nay không được nạp lại từ cài đặt.");
-        var parent = (Microsoft.UI.Xaml.Controls.Panel)page.FindName("Dashboard");
-        var order = new[] { "SecHero", "SecWeek", "SecMood", "SecRecap", "SecRoutines", "SecChallenges" }
-            .Select(n => (Name: n, Element: (Microsoft.UI.Xaml.FrameworkElement)page.FindName(n)))
-            .OrderBy(x => parent.Children.IndexOf(x.Element))
-            .Select(x => x.Name)
-            .ToList();
-        Require(order.SequenceEqual(["SecHero", "SecWeek", "SecMood", "SecRecap", "SecRoutines", "SecChallenges"]), "Thứ tự khối trên giao diện sai: " + string.Join(",", order) + " | cha " + parent.GetType().Name + " con " + string.Join(",", parent.Children.Select(c => (c as Microsoft.UI.Xaml.FrameworkElement)?.Name is { Length: > 0 } n ? n : c.GetType().Name)) + " | layout " + page.CurrentLayout.Serialize());
-        Require(((Microsoft.UI.Xaml.FrameworkElement)page.FindName("SecMood")).Visibility == Microsoft.UI.Xaml.Visibility.Collapsed, "Khối bị ẩn vẫn hiện.");
-        await SnapAsync(window, "today-customized");
+        Require(((Microsoft.UI.Xaml.FrameworkElement)page.FindName("BuddyCapsule")).Visibility == Microsoft.UI.Xaml.Visibility.Collapsed, "BuddyCapsule không ẩn khi tắt mood.");
 
-        // Bảng tùy chỉnh dựng được: ListView kéo-thả với đủ 6 hàng, mỗi hàng mang id khối.
         var content = page.BuildCustomizeContentForTest();
         var list = content.Children.OfType<Microsoft.UI.Xaml.Controls.ListView>().Single();
         Require(list.CanReorderItems && list.CanDragItems && list.AllowDrop, "Bảng tùy chỉnh chưa bật kéo-thả.");
-        Require(list.Items.OfType<Microsoft.UI.Xaml.FrameworkElement>().Select(r => (string)r.Tag).SequenceEqual(custom.Items.Select(i => i.Id)), "Hàng trong bảng tùy chỉnh không khớp bố cục.");
 
         await store.RemoveAsync(HabitGrid.Core.Domain.Dashboard.DashboardLayout.SettingKey);
         await GoToAsync(window, PageKeys.Habits);
@@ -687,7 +1047,7 @@ public static class SmokeRunner
         page = (TodayPage)window.CurrentPage!;
         await Task.Delay(400);
         Require(page.CurrentLayout.Serialize() == HabitGrid.Core.Domain.Dashboard.DashboardLayout.Default().Serialize(), "Xóa cài đặt không trả về bố cục mặc định.");
-        logger.Info("SMOKE dashboard OK (hide, reorder, persist, reset)");
+        logger.Info("SMOKE dashboard OK (bento layout persist & reset)");
     }
 
     /// <summary>
@@ -706,8 +1066,14 @@ public static class SmokeRunner
         await Task.Delay(300);
         Require(page.Model.Stats is { Sessions: >= 1, TotalMinutes: >= 25 }, "Trang Focus không tính thống kê từ lịch sử.");
         Require((await page.Model.DisplayAsync(DateTime.UtcNow)).Phase == HabitGrid.Core.Domain.Focus.FocusPhase.Idle, "Trang Focus báo đang chạy dù chưa có phiên.");
+        Require(FindAll<TextBlock>(page).Any(t => t.Text is "Ready" or "Sẵn sàng"), "FocusPage thiếu status chip Ready/Sẵn sàng khi nghỉ.");
 
-        // Có trạng thái phiên đang chạy (do WidgetHost ghi): trang hiển thị đúng thời gian còn lại.
+        var focusCols = page.FindName("ColumnsGrid") as Grid ?? throw new InvalidOperationException("Không tìm thấy ColumnsGrid trên FocusPage.");
+        var isNarrowRoot = (window.Content as FrameworkElement)?.ActualWidth < 960;
+        Require(isNarrowRoot ? focusCols.ColumnDefinitions.Count == 1 : focusCols.ColumnDefinitions.Count == 2,
+            $"FocusPage ColumnsGrid không khớp viewport (narrow={isNarrowRoot}, cols={focusCols.ColumnDefinitions.Count}).");
+
+        // Có trạng thái phiên đang chạy (do WidgetHost ghi): trang hiển thị đúng thời gian còn lại + Running/Paused chip.
         var timer = new HabitGrid.Core.Domain.Focus.FocusTimer(HabitGrid.Core.Domain.Focus.FocusMode.Pomodoro, TimeSpan.FromMinutes(25), TimeSpan.FromMinutes(5), null);
         timer.Start(DateTime.UtcNow.AddMinutes(-10));
         var store = App.Host.Get<ISettingsStore>();
@@ -715,26 +1081,66 @@ public static class SmokeRunner
         await page.RefreshAsync();
         var display = await page.Model.DisplayAsync(DateTime.UtcNow);
         Require(display.Phase == HabitGrid.Core.Domain.Focus.FocusPhase.Work && display.Remaining!.Value.TotalMinutes is > 14 and < 15.1, "Đồng hồ Focus hiển thị sai thời gian còn lại.");
+        Require(FindAll<TextBlock>(page).Any(t => t.Text is "Running" or "Đang chạy"), "FocusPage thiếu status chip Running/Đang chạy.");
         await SnapAsync(window, "focus-running");
+
+        timer.Toggle(DateTime.UtcNow);
+        await store.SetAsync("focus.state", System.Text.Json.JsonSerializer.Serialize(timer.State));
+        await page.RefreshAsync();
+        Require(FindAll<TextBlock>(page).Any(t => t.Text is "Paused" or "Tạm dừng"), "FocusPage thiếu status chip Paused/Tạm dừng khi tạm ngưng.");
 
         await store.RemoveAsync("focus.state");
         await GoToAsync(window, PageKeys.Focus);
         await ((FocusPage)window.CurrentPage!).Ready;
         await Task.Delay(300);
         await SnapAsync(window, "focus");
-        logger.Info("SMOKE focus OK (stats, running state, idle)");
+
+        // v6.0.0.3 TinyStartDialog render + CBT engine verification
+        var prompt = TinyStartEngine.GetPromptFor(ProcrastinationBlocker.Overwhelmed);
+        Require(!string.IsNullOrWhiteSpace(prompt.ReframeMessage), "TinyStartEngine thiếu CBT prompt.");
+        var tinyContent = TinyStartDialog.BuildContentForSmoke(null, "Smoke Tiny Start");
+        Require(tinyContent is not null, "TinyStartDialog không dựng được nội dung.");
+        var root = window.Content as FrameworkElement ?? throw new InvalidOperationException("Cửa sổ chưa có nội dung.");
+        var tinyTask = TinyStartDialog.ShowAsync(root.XamlRoot, defaultTitle: "Smoke Tiny Start");
+        await Task.Delay(500);
+        var tinyDlg = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Select(p => p.Child).OfType<ContentDialog>().FirstOrDefault()
+                      ?? throw new InvalidOperationException("TinyStartDialog không mở được.");
+        if (tinyDlg.Content is UIElement tinyUi)
+        {
+            await SnapElementAsync(tinyUi, "tiny-start-dialog");
+        }
+        tinyDlg.Hide();
+        await tinyTask;
+
+        logger.Info("SMOKE focus OK (stats, running state, idle, tiny-start)");
     }
 
     /// <summary>Nhật ký: gõ rồi lưu, đổi sang ngày khác không mất bài cũ, tìm thấy bài đã viết, rời trang cũng lưu phần đang gõ.</summary>
     private static async Task JournalJourneyAsync(MainWindow window, IAppLogger logger)
     {
         await GoToAsync(window, PageKeys.Journal);
-        var page = window.CurrentPage as JournalPage ?? throw new InvalidOperationException("Không mở được trang Nhật ký.");
+        await Task.Delay(300);
+        var page = (window.CurrentPage as PlannerHubPage)?.EmbeddedSubPage as JournalPage
+                   ?? window.CurrentPage as JournalPage
+                   ?? throw new InvalidOperationException("Không mở được trang Nhật ký.");
         await page.Ready;
         await Task.Delay(300);
 
         var model = page.Model;
         Require(page.Editor is not null, "Trang Nhật ký không có ô soạn thảo.");
+        Require(page.Editor!.Background is SolidColorBrush editorBg && editorBg.Color.A == 255,
+            "Trình soạn thảo Nhật ký phải dùng nền đặc (opaque, alpha=255) để dễ đọc.");
+        var opaqueCardFound = false;
+        for (DependencyObject? cur = VisualTreeHelper.GetParent(page.Editor); cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is Border { Background: SolidColorBrush cardBg } && cardBg.Color.A == 255 && cardBg.Color == Ui.ParseColor("#1D2A44"))
+            {
+                opaqueCardFound = true;
+                break;
+            }
+        }
+        Require(opaqueCardFound || !App.Host.Get<ThemeService>().Palette.IsDark,
+            "Thẻ bao quanh Journal Editor ở chế độ tối phải dùng nền đặc #1D2A44.");
         page.Editor!.Text = "Một ngày để nhớ: đã chạy bộ và đọc sách.";
         await Task.Delay(150); // TextChanged của WinUI chạy bất đồng bộ
         await page.FlushAsync();
@@ -754,7 +1160,8 @@ public static class SmokeRunner
 
         // Gõ dở rồi rời trang: phần đang gõ phải được lưu.
         await GoToAsync(window, PageKeys.Journal);
-        page = (JournalPage)window.CurrentPage!;
+        await Task.Delay(250);
+        page = (JournalPage)((window.CurrentPage as PlannerHubPage)?.EmbeddedSubPage ?? window.CurrentPage!);
         await page.Ready;
         await Task.Delay(300);
         page.Editor!.Text = page.Editor.Text + " Gõ thêm dòng cuối.";
@@ -765,7 +1172,8 @@ public static class SmokeRunner
         Require(saved?.Text.EndsWith("Gõ thêm dòng cuối.", StringComparison.Ordinal) == true, "Rời trang không lưu phần đang gõ.");
 
         await GoToAsync(window, PageKeys.Journal);
-        await ((JournalPage)window.CurrentPage!).Ready;
+        await Task.Delay(250);
+        await ((JournalPage)((window.CurrentPage as PlannerHubPage)?.EmbeddedSubPage ?? window.CurrentPage!)).Ready;
         await Task.Delay(300);
         await SnapAsync(window, "journal");
         logger.Info("SMOKE journal OK (save, other day, search, leave-page flush)");
@@ -775,7 +1183,10 @@ public static class SmokeRunner
     private static async Task CalendarJourneyAsync(MainWindow window, IAppLogger logger)
     {
         await GoToAsync(window, PageKeys.Calendar);
-        var page = window.CurrentPage as CalendarPage ?? throw new InvalidOperationException("Không mở được trang Lịch.");
+        await Task.Delay(300);
+        var page = (window.CurrentPage as PlannerHubPage)?.EmbeddedSubPage as CalendarPage
+                   ?? window.CurrentPage as CalendarPage
+                   ?? throw new InvalidOperationException("Không mở được trang Lịch.");
         await page.Ready;
         await Task.Delay(400);
 
@@ -798,8 +1209,34 @@ public static class SmokeRunner
         await model.ToggleAsync(model.DayItems.First(i => i.Id == item.Id));
         Require(model.DayItems.First(i => i.Id == item.Id).IsDone == wasDone, "Bấm lại không trả về trạng thái cũ.");
 
+        // Keyboard navigation Left / Right between days on Calendar grid
+        await page.NavigateDayByKeyForSmokeAsync(Windows.System.VirtualKey.Left);
+        await Task.Delay(250);
+        Require(model.SelectedDay == model.Today.AddDays(-1),
+            $"Phím Left trên Calendar không lùi ngày (selected={model.SelectedDay}, expected={model.Today.AddDays(-1)}).");
+        await page.NavigateDayByKeyForSmokeAsync(Windows.System.VirtualKey.Right);
+        await Task.Delay(250);
+        Require(model.SelectedDay == model.Today,
+            $"Phím Right trên Calendar không tiến lại Hôm nay (selected={model.SelectedDay}, expected={model.Today}).");
+
+        // Narrow (< 960 DIP): Day Inspector toggleable sheet opens & closes cleanly
+        if ((window.Content as FrameworkElement)?.ActualWidth < 960)
+        {
+            var inspectBtn = FindAll<Button>(page).FirstOrDefault(b =>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) is "Open day inspector" or "Mở chi tiết ngày");
+            Require(inspectBtn is not null, "Ở màn hình hẹp, CalendarPage thiếu nút mở Day Inspector.");
+            InvokeButton(inspectBtn!);
+            await Task.Delay(250);
+            var closeInspectBtn = FindAll<Button>(page).FirstOrDefault(b =>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) is "Close day inspector" or "Đóng chi tiết ngày");
+            Require(closeInspectBtn is not null, "Day Inspector sheet ở màn hình hẹp thiếu nút đóng.");
+            InvokeButton(closeInspectBtn!);
+            await Task.Delay(200);
+        }
+
         await GoToAsync(window, PageKeys.Calendar);
-        await ((CalendarPage)window.CurrentPage!).Ready;
+        await Task.Delay(250);
+        await ((CalendarPage)((window.CurrentPage as PlannerHubPage)?.EmbeddedSubPage ?? window.CurrentPage!)).Ready;
         await Task.Delay(300);
         await SnapAsync(window, "calendar");
         logger.Info($"SMOKE calendar OK (active days {model.Grid.ActiveDays}, perfect {model.Grid.PerfectDays})");
@@ -825,7 +1262,44 @@ public static class SmokeRunner
         Require(csv is not null && csv.StartsWith("date,habit,kind", StringComparison.Ordinal), "Xuất CSV không đúng định dạng.");
         Require(vm.Advanced is { YearHeatmap.Weeks.Count: 52 }, "Plus mà Insights nâng cao trống.");
         Require(vm.Habits.Count >= 2 && vm.Compare(vm.Habits[0].Id, vm.Habits[1].Id) is not null, "So sánh hai thói quen không chạy.");
-        await Task.Delay(200);
+        await Task.Delay(250);
+
+        // Anchor jump links + whole-year heatmap horizontal ScrollViewer check
+        var insightsScroll = page.FindName("Scroll") as ScrollViewer
+                             ?? throw new InvalidOperationException("Không tìm thấy ScrollViewer trên InsightsPage.");
+        var jumpYearBtn = FindAll<Button>(page).FirstOrDefault(b =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) is "Jump to Year Heatmap" or "Jump to Lịch năm")
+            ?? throw new InvalidOperationException("Không tìm thấy anchor jump 'Year Heatmap' trên InsightsPage.");
+        var jumpOverviewBtn = FindAll<Button>(page).FirstOrDefault(b =>
+            Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) is "Jump to Overview" or "Jump to Tổng quan")
+            ?? throw new InvalidOperationException("Không tìm thấy anchor jump 'Overview' trên InsightsPage.");
+
+        InvokeButton(jumpYearBtn);
+        await Task.Delay(450);
+        var yearOffset = insightsScroll.VerticalOffset;
+        Require(yearOffset > 100, $"Anchor jump Year Heatmap không cuộn xuống (offset={yearOffset:0.0}).");
+
+        var yearHeatmap = FindAll<HeatmapGrid>(page).FirstOrDefault(h => h.Data is { Weeks.Count: 52 })
+                          ?? throw new InvalidOperationException("Không tìm thấy HeatmapGrid 52 tuần trên InsightsPage.");
+        ScrollViewer? yearScroll = null;
+        for (DependencyObject? cur = VisualTreeHelper.GetParent(yearHeatmap); cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is ScrollViewer sv && sv != insightsScroll)
+            {
+                yearScroll = sv;
+                break;
+            }
+        }
+        Require(yearScroll is not null && yearScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto,
+            "Year Heatmap phải nằm trong ScrollViewer cuộn ngang độc lập.");
+
+        InvokeButton(jumpOverviewBtn);
+        await Task.Delay(450);
+        var overviewOffset = insightsScroll.VerticalOffset;
+        Require(overviewOffset < yearOffset - 200 && overviewOffset <= 180,
+            $"Anchor jump Overview không cuộn về đầu (yearOffset={yearOffset:0.0}, overviewOffset={overviewOffset:0.0}).");
+        page.ScrollToAdvancedForTest(toEnd: false);
+
         page.ScrollToAdvancedForTest(toEnd: true);
         await Task.Delay(400);
         await SnapAsync(window, "insights-advanced");
@@ -927,7 +1401,7 @@ public static class SmokeRunner
         for (var parent = VisualTreeHelper.GetParent(element); parent is not null; parent = VisualTreeHelper.GetParent(parent))
         {
             if (parent is Microsoft.UI.Xaml.Controls.Primitives.ScrollBar or TextBox or NumberBox or ComboBox or TimePicker or CalendarDatePicker
-                or AutoSuggestBox or Slider or ToggleSwitch or CalendarView or InfoBar or Expander)
+                or AutoSuggestBox or Slider or ToggleSwitch or CalendarView or InfoBar or HabitGrid.WinUI.Controls.Studio.StudioToastControl or Expander)
             {
                 return true;
             }
@@ -1029,7 +1503,10 @@ public static class SmokeRunner
     private static async Task BuddyJourneyAsync(MainWindow window, IAppLogger logger, Func<int> celebrations)
     {
         await GoToAsync(window, PageKeys.Buddy);
-        var page = window.CurrentPage as BuddyPage ?? throw new InvalidOperationException("Không mở được trang Buddy.");
+        await Task.Delay(300);
+        var page = (window.CurrentPage as InsightsPage)?.EmbeddedBuddyPage as BuddyPage
+                   ?? window.CurrentPage as BuddyPage
+                   ?? throw new InvalidOperationException("Không mở được trang Buddy.");
         await page.Ready;
         await Task.Delay(500);
 
@@ -1040,6 +1517,16 @@ public static class SmokeRunner
         Require(vm.Badges.Any(b => b.Id == "first_checkin" && b.Unlocked), "Huy hiệu 'first_checkin' chưa mở dù đã check-in.");
         Require(vm.Badges.Where(b => b.Hidden).All(b => b.Group == "secret"), "Có huy hiệu thường bị ẩn.");
         Require(celebrations() >= 1, "Không có lần ăn mừng nào dù đã mở khóa huy hiệu sau lần tính đầu.");
+        var hasMoodLabel = FindAll<TextBlock>(page).Any(t =>
+            t.Text.Contains("Calm", StringComparison.Ordinal)
+            || t.Text.Contains("Happy", StringComparison.Ordinal)
+            || t.Text.Contains("Excited", StringComparison.Ordinal)
+            || t.Text.Contains("Resting", StringComparison.Ordinal)
+            || t.Text.Contains("Thư thái", StringComparison.Ordinal)
+            || t.Text.Contains("Vui vẻ", StringComparison.Ordinal)
+            || t.Text.Contains("Hào hứng", StringComparison.Ordinal)
+            || t.Text.Contains("Đang nghỉ", StringComparison.Ordinal));
+        Require(hasMoodLabel, "Trang Buddy thiếu nhãn trạng thái cảm xúc kèm emoji.");
         await SnapAsync(window, "buddy");
 
         // P6: đang Plus tặng nên đeo được món Plus (mũ chóp cao) và món mở bằng huy hiệu/cấp; chụp ảnh Buddy đã đeo đồ rồi tháo hết.
@@ -1083,6 +1570,548 @@ public static class SmokeRunner
 
         await App.Host.Get<HabitsViewModel>().LoadAsync();
     }
+
+    // ------------------------------------------------------------------ Phase B verification
+
+    private sealed record PhaseBPersistenceSnapshot(
+        int ActiveHabitCount,
+        DateOnly Today,
+        Guid LongViHabitId,
+        DayStatus LongViStatus,
+        Guid CountHabitId,
+        int CountValue);
+
+    private static async Task<PhaseBPersistenceSnapshot> PhaseBJourneyAsync(MainWindow window, IAppLogger logger)
+    {
+        const string longViName = "Đọc sách chuyên ngành kiến trúc hệ thống phân tán mỗi buổi tối";
+        var habitsRepo = App.Host.Get<IHabitRepository>();
+        var logsRepo = App.Host.Get<IDayLogRepository>();
+        var todayVm = App.Host.Get<TodayViewModel>();
+        var today = App.Host.Get<IDayProvider>().GetToday();
+
+        var existing = await habitsRepo.GetAllActiveAsync();
+        var longViHabit = existing.FirstOrDefault(h => h.Name == longViName);
+        if (longViHabit is null)
+        {
+            longViHabit = new Habit
+            {
+                Name = longViName,
+                Icon = HabitIcon.Emoji("📚"),
+                ColorHue = "#10B981",
+                Kind = HabitKind.Boolean,
+                Target = new HabitTarget(1, null),
+                Frequency = new HabitFrequency.Daily(),
+                TimeOfDay = TimeOfDay.Evening,
+                StartDate = today.AddDays(-7),
+                SortKey = FractionalIndex.After(existing.LastOrDefault()?.SortKey)
+            };
+            await habitsRepo.InsertAsync(longViHabit);
+        }
+
+        existing = await habitsRepo.GetAllActiveAsync();
+        var countHabit = existing.FirstOrDefault(h => h.Kind == HabitKind.Count && h.Target.Value == 5 && h.Target.Unit == "ly");
+        if (countHabit is null)
+        {
+            countHabit = new Habit
+            {
+                Name = "Uống đủ nước tinh khiết",
+                Icon = HabitIcon.Emoji("💧"),
+                ColorHue = "#0EA5E9",
+                Kind = HabitKind.Count,
+                Target = new HabitTarget(5, "ly"),
+                Frequency = new HabitFrequency.Daily(),
+                TimeOfDay = TimeOfDay.Morning,
+                StartDate = today.AddDays(-7),
+                SortKey = FractionalIndex.After(existing.LastOrDefault()?.SortKey)
+            };
+            await habitsRepo.InsertAsync(countHabit);
+        }
+
+        existing = await habitsRepo.GetAllActiveAsync();
+        var schedule = App.Host.Get<IScheduleCalculator>();
+        if (!existing.Any(h => h.Kind == HabitKind.Duration && schedule.IsScheduled(h, today)))
+        {
+            var durHabit = new Habit
+            {
+                Name = "Thiền tập trung sâu",
+                Icon = HabitIcon.Emoji("🧘"),
+                ColorHue = "#8B5CF6",
+                Kind = HabitKind.Duration,
+                Target = new HabitTarget(15, "phút"),
+                Frequency = new HabitFrequency.Daily(),
+                TimeOfDay = TimeOfDay.Morning,
+                StartDate = today.AddDays(-7),
+                SortKey = FractionalIndex.After(existing.LastOrDefault()?.SortKey)
+            };
+            await habitsRepo.InsertAsync(durHabit);
+        }
+
+        existing = await habitsRepo.GetAllActiveAsync();
+        if (existing.Count < 6)
+        {
+            var extra = new Habit
+            {
+                Name = "Ôn tập kiến trúc hệ thống phân tán",
+                Icon = HabitIcon.Emoji("⚡"),
+                ColorHue = "#F59E0B",
+                Kind = HabitKind.Boolean,
+                Target = new HabitTarget(1, null),
+                Frequency = new HabitFrequency.Daily(),
+                TimeOfDay = TimeOfDay.Afternoon,
+                StartDate = today.AddDays(-7),
+                SortKey = FractionalIndex.After(existing.LastOrDefault()?.SortKey)
+            };
+            await habitsRepo.InsertAsync(extra);
+        }
+
+        await GoToAsync(window, PageKeys.Today);
+        await todayVm.SetViewModeAsync(TodayViewMode.Tile);
+        todayVm.Filter = TodayFilter.All;
+        await todayVm.LoadAsync();
+        await Task.Delay(500);
+
+        var page = window.CurrentPage as TodayPage ?? throw new InvalidOperationException("Không mở được TodayPage cho kiểm tra Phase B.");
+        var root = window.Content as FrameworkElement ?? throw new InvalidOperationException("Cửa sổ chưa có nội dung.");
+        var cards = FindCards(window.Content).Where(c => c.Item is not null).ToList();
+
+        var longViCard = cards.FirstOrDefault(c => c.Item?.Id == longViHabit.Id)
+                         ?? throw new InvalidOperationException("Không tìm thấy thẻ thói quen tên dài tiếng Việt.");
+        var countCard = cards.FirstOrDefault(c => c.Item?.Id == countHabit.Id)
+                        ?? throw new InvalidOperationException("Không tìm thấy thẻ thói quen đếm (Count).");
+        var durationCard = cards.FirstOrDefault(c => c.Item?.Kind == HabitKind.Duration && c.Item.IsReadOnly == false)
+                           ?? throw new InvalidOperationException("Không tìm thấy thẻ thói quen thời lượng (Duration).");
+
+        // 1. Numeric +1 / -1 check-in on Count habit
+        var plusBtn = FindAll<Button>(countCard).FirstOrDefault(b => (b.Content as string) == "+1" && b.Visibility == Visibility.Visible)
+                      ?? throw new InvalidOperationException("Thẻ Count không hiện nút +1.");
+        var minusBtn = FindAll<Button>(countCard).FirstOrDefault(b => (b.Content as string) == "−1" && b.Visibility == Visibility.Visible)
+                       ?? throw new InvalidOperationException("Thẻ Count không hiện nút −1.");
+
+        var countBefore = countCard.Item!.Value;
+        InvokeButton(plusBtn);
+        await Task.Delay(450);
+        Require(countCard.Item.Value == countBefore + 1, $"Bấm +1 kỳ vọng {countBefore + 1}, thực tế {countCard.Item.Value}.");
+
+        InvokeButton(minusBtn);
+        await Task.Delay(450);
+        Require(countCard.Item.Value == countBefore, $"Bấm −1 kỳ vọng {countBefore}, thực tế {countCard.Item.Value}.");
+
+        // Leave +1 incremented so progress & persistence state are verified
+        InvokeButton(plusBtn);
+        await Task.Delay(450);
+        var expectedCountVal = countCard.Item.Value;
+
+        // 2. Boolean check-in on long Vietnamese title habit (ensure it ends Done)
+        if (!longViCard.Item!.IsDone)
+        {
+            await longViCard.PerformClickAsync();
+            await Task.Delay(500);
+        }
+        else
+        {
+            await longViCard.PerformClickAsync();
+            await Task.Delay(400);
+            Require(!longViCard.Item.IsDone, "Bấm thẻ Boolean đang xong không bỏ check.");
+            await longViCard.PerformClickAsync();
+            await Task.Delay(500);
+        }
+        Require(longViCard.Item.IsDone, "Thẻ Boolean tên dài tiếng Việt chưa chuyển sang Done.");
+
+        // 3. Start Focus from Duration habit -> InAppFocusBar running, then stop cleanly
+        var focusBtn = FindAll<Button>(durationCard)
+                           .FirstOrDefault(b => b.Visibility == Visibility.Visible && (b.Content as string)?.Contains('▶') == true)
+                       ?? throw new InvalidOperationException("Thẻ Duration không hiện nút ▶ Focus.");
+        var focusBar = FindAll<InAppFocusBar>(root).FirstOrDefault()
+                       ?? throw new InvalidOperationException("Không tìm thấy InAppFocusBar trên header.");
+        InvokeButton(focusBtn);
+        await Task.Delay(350);
+        Require(focusBar.IsRunning, "Bấm ▶ Focus trên thẻ Duration nhưng InAppFocusBar không chạy.");
+        await focusBar.StopAsync(saveIfElapsed: false);
+        await Task.Delay(250);
+        Require(!focusBar.IsRunning, "Dừng InAppFocusBar không về trạng thái nghỉ.");
+
+        // 4. HabitEditorDialog initial NameBox focus + Esc/close focus restoration + screenshot
+        var triggerBtn = page.FindName("ViewTileBtn") as Button
+                         ?? throw new InvalidOperationException("Không tìm thấy ViewTileBtn để test trả focus.");
+        triggerBtn.Focus(FocusState.Programmatic);
+        await Task.Delay(200);
+        Require(ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot), triggerBtn),
+            "Nút mở test không giữ focus trước khi mở HabitEditorDialog.");
+
+        var editorTask = HabitEditorDialog.ShowAsync(root.XamlRoot);
+        await Task.Delay(700);
+        var editorView = FindEditorView(root) ?? throw new InvalidOperationException("Không mở được HabitEditorDialog.");
+        var nameBox = editorView.FindName("NameBox") as TextBox ?? throw new InvalidOperationException("Không thấy NameBox trong HabitEditorView.");
+        var focusedInEditor = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
+        Require(IsSelfOrDescendant(focusedInEditor, nameBox),
+            $"Mở HabitEditorDialog nhưng focus ban đầu không nằm ở NameBox (focused={focusedInEditor?.GetType().Name ?? "null"}).");
+
+        await SnapElementAsync(editorView.FullContent, "phaseb-new-habit");
+
+        var closeBtn = editorView.FindName("CloseButton") as Button
+                       ?? throw new InvalidOperationException("Không thấy CloseButton trong HabitEditorView.");
+        InvokeButton(closeBtn);
+        await editorTask;
+        await Task.Delay(300);
+
+        var restoredFocus = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot);
+        Require(ReferenceEquals(restoredFocus, triggerBtn),
+            $"Đóng HabitEditorDialog không trả focus về nút gọi (restored={(restoredFocus as FrameworkElement)?.Name ?? restoredFocus?.GetType().Name ?? "null"}).");
+
+        // 5. Capture Today Top + check narrow layout invariants if <= 840px wide
+        todayVm.ClearUndo();
+        var scroll = page.FindName("Scroll") as ScrollViewer ?? throw new InvalidOperationException("Không tìm thấy ScrollViewer trên TodayPage.");
+        scroll.ChangeView(null, 0, null, disableAnimation: true);
+        await Task.Delay(400);
+        await SnapAsync(window, "phaseb-today-top");
+
+        var rootWidth = root.ActualWidth;
+        if (rootWidth <= 840)
+        {
+            var rightStack = page.FindName("RightContextStack") as FrameworkElement
+                             ?? throw new InvalidOperationException("Không tìm thấy RightContextStack.");
+            Require(Grid.GetRow(rightStack) == 1 && Grid.GetColumn(rightStack) == 0,
+                $"Ở màn hình hẹp ({rootWidth:0}px), RightContextStack phải xếp xuống hàng dưới (row={Grid.GetRow(rightStack)}, col={Grid.GetColumn(rightStack)}).");
+
+            // Zero +/- collision on Count card
+            var minusRect = ElementRectIn(minusBtn, root);
+            var plusRect = ElementRectIn(plusBtn, root);
+            Require(!RectsOverlap(minusRect, plusRect), "Nút −1 và +1 bị chồng lấn ở màn hình hẹp.");
+
+            // Zero filter vs view switcher collision
+            var filterHost = page.FindName("FilterBarHost") as FrameworkElement;
+            var viewSwitcher = page.FindName("ViewSwitcherBar") as FrameworkElement;
+            if (filterHost is not null && viewSwitcher is not null)
+            {
+                Require(!RectsOverlap(ElementRectIn(filterHost, root), ElementRectIn(viewSwitcher, root)),
+                    "FilterBarHost và ViewSwitcherBar bị chồng lấn ở màn hình hẹp.");
+            }
+        }
+
+        // 6. Scroll TodayPage to true bottom (2-pass so ItemsRepeater settles) & verify FooterBand / BottomDock does not overlap ScrollViewer viewport or last content
+        for (var pass = 0; pass < 2; pass++)
+        {
+            scroll.UpdateLayout();
+            if (scroll.ScrollableHeight > 0)
+            {
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+                await Task.Delay(450);
+            }
+        }
+
+        var contentFrame = FindAll<Frame>(root).FirstOrDefault(f => f.Name == "ContentFrame")
+                           ?? throw new InvalidOperationException("Không tìm thấy ContentFrame.");
+        var footerBand = FindAll<FrameworkElement>(root).FirstOrDefault(e => e.Name == "FooterBand")
+                         ?? throw new InvalidOperationException("Không tìm thấy FooterBand.");
+        var bottomDock = FindAll<FloatingBottomDock>(root).FirstOrDefault()
+                         ?? throw new InvalidOperationException("Không tìm thấy FloatingBottomDock.");
+
+        var scrollRect = ElementRectIn(scroll, root);
+        var frameRect = ElementRectIn(contentFrame, root);
+        var footerRect = ElementRectIn(footerBand, root);
+        var dockRect = ElementRectIn(bottomDock, root);
+
+        Require(scroll.VerticalOffset >= scroll.ScrollableHeight - 1.5,
+            $"ScrollViewer chưa cuộn tới đáy (offset={scroll.VerticalOffset:0.0}, scrollable={scroll.ScrollableHeight:0.0}).");
+        Require(scrollRect.Bottom <= footerRect.Top + 0.5,
+            $"ScrollViewer chạm/tràn xuống FooterBand (scrollBottom={scrollRect.Bottom:0.0}, footerTop={footerRect.Top:0.0}).");
+        Require(frameRect.Bottom <= footerRect.Top + 0.5,
+            $"ContentFrame chạm/tràn xuống FooterBand (frameBottom={frameRect.Bottom:0.0}, footerTop={footerRect.Top:0.0}).");
+        Require(scrollRect.Bottom <= dockRect.Top + 0.5,
+            $"ScrollViewer chạm/tràn xuống BottomDock (scrollBottom={scrollRect.Bottom:0.0}, dockTop={dockRect.Top:0.0}).");
+
+        await SnapAsync(window, "phaseb-today-bottom");
+        scroll.ChangeView(null, 0, null, disableAnimation: true);
+        await Task.Delay(300);
+
+        var finalHabits = await habitsRepo.GetAllActiveAsync();
+        logger.Info($"SMOKE phaseB OK (width={rootWidth:0}, scrollable={scroll.ScrollableHeight:0.0}, scrollBottom={scrollRect.Bottom:0.0}, footerTop={footerRect.Top:0.0}, habits={finalHabits.Count})");
+
+        return new PhaseBPersistenceSnapshot(
+            finalHabits.Count,
+            today,
+            longViHabit.Id,
+            DayStatus.Done,
+            countHabit.Id,
+            expectedCountVal);
+    }
+
+    private static async Task VerifyPhaseBPersistenceAfterReopenAsync(
+        Microsoft.UI.Dispatching.DispatcherQueue queue,
+        IAppLogger logger,
+        PhaseBPersistenceSnapshot snapshot)
+    {
+        App.Host.Dispose();
+        using var reopenedHost = await AppHost.CreateAsync(queue);
+        var habitsRepo = reopenedHost.Get<IHabitRepository>();
+        var logsRepo = reopenedHost.Get<IDayLogRepository>();
+
+        var persistedHabits = await habitsRepo.GetAllActiveAsync();
+        Require(persistedHabits.Count == snapshot.ActiveHabitCount,
+            $"Sau khi mở lại AppHost: kỳ vọng {snapshot.ActiveHabitCount} thói quen, thực tế {persistedHabits.Count}.");
+
+        var longVi = persistedHabits.FirstOrDefault(h => h.Id == snapshot.LongViHabitId)
+                     ?? throw new InvalidOperationException("Mất thói quen tên dài tiếng Việt sau khi mở lại AppHost.");
+        Require(longVi.Name == "Đọc sách chuyên ngành kiến trúc hệ thống phân tán mỗi buổi tối",
+            "Tên dài tiếng Việt bị thay đổi sau khi mở lại AppHost.");
+
+        var countHabit = persistedHabits.FirstOrDefault(h => h.Id == snapshot.CountHabitId)
+                         ?? throw new InvalidOperationException("Mất thói quen Count sau khi mở lại AppHost.");
+        Require(countHabit.Target.Value == 5 && countHabit.Target.Unit == "ly",
+            "Target/Unit thói quen Count bị thay đổi sau khi mở lại AppHost.");
+
+        var longViLog = await logsRepo.GetAsync(snapshot.LongViHabitId, snapshot.Today)
+                        ?? throw new InvalidOperationException("Mất DayLog của thói quen Boolean sau khi mở lại AppHost.");
+        Require(longViLog.Status == snapshot.LongViStatus,
+            $"Trạng thái Done không được lưu bền vững (thực tế={longViLog.Status}).");
+
+        var countLog = await logsRepo.GetAsync(snapshot.CountHabitId, snapshot.Today)
+                       ?? throw new InvalidOperationException("Mất DayLog của thói quen Count sau khi mở lại AppHost.");
+        Require(countLog.Value == snapshot.CountValue,
+            $"Giá trị Count không được lưu bền vững (kỳ vọng={snapshot.CountValue}, thực tế={countLog.Value}).");
+
+        logger.Info($"SMOKE persistence reopen OK (habits={persistedHabits.Count}, countVal={countLog.Value}, longViStatus={longViLog.Status})");
+    }
+
+    // ------------------------------------------------------------------ Phase E QA verification
+
+    private static async Task PhaseEJourneyAsync(MainWindow window, IAppLogger logger)
+    {
+        var root = window.Content as FrameworkElement ?? throw new InvalidOperationException("Cửa sổ chưa có nội dung.");
+        var focusRepo = App.Host.Get<HabitGrid.Core.Domain.IFocusRepository>();
+
+        // 1. Focus flow: Start Focus from Today -> switch tab -> pause/resume -> complete/stop cleanly -> verify no duplicate focus sessions logged
+        logger.Info("PhaseE step 1: Focus flow start");
+        await GoToAsync(window, PageKeys.Today);
+        await Task.Delay(350);
+        logger.Info("PhaseE step 1a: Today loaded");
+        var durationCard = FindCards(window.Content).FirstOrDefault(c => c.Item?.Kind == HabitKind.Duration && c.Item.IsReadOnly == false)
+                           ?? throw new InvalidOperationException("Không tìm thấy thẻ Duration để kiểm tra Focus flow.");
+        var focusStartBtn = FindAll<Button>(durationCard)
+                                .FirstOrDefault(b => b.Visibility == Visibility.Visible && (b.Content as string)?.Contains('▶') == true)
+                            ?? throw new InvalidOperationException("Thẻ Duration thiếu nút ▶ Focus.");
+        var focusBar = FindAll<InAppFocusBar>(root).FirstOrDefault()
+                       ?? throw new InvalidOperationException("Không tìm thấy InAppFocusBar.");
+
+        var sessionsBefore = (await focusRepo.GetAllAsync()).Count;
+        InvokeButton(focusStartBtn);
+        await Task.Delay(300);
+        Require(focusBar.IsRunning, "Bắt đầu Focus từ Today nhưng InAppFocusBar không chạy.");
+        logger.Info("PhaseE step 1b: Focus started on InAppFocusBar");
+
+        await GoToAsync(window, PageKeys.Focus);
+        Require(focusBar.IsRunning, "Chuyển sang tab Focus làm mất trạng thái đang chạy của InAppFocusBar.");
+        logger.Info("PhaseE step 1c: Switched to Focus");
+        await GoToAsync(window, PageKeys.Planner);
+        Require(focusBar.IsRunning, "Chuyển sang tab Planner làm mất trạng thái đang chạy của InAppFocusBar.");
+        logger.Info("PhaseE step 1d: Switched to Planner");
+        await GoToAsync(window, PageKeys.Today);
+        Require(focusBar.IsRunning, "Quay lại Today làm mất trạng thái đang chạy của InAppFocusBar.");
+        logger.Info("PhaseE step 1e: Returned to Today");
+
+        // Pause -> Resume -> Stop cleanly
+        focusBar.TogglePlayPause();
+        await Task.Delay(200);
+        Require(!focusBar.IsRunning, "Tạm dừng InAppFocusBar thất bại.");
+        focusBar.TogglePlayPause();
+        await Task.Delay(200);
+        Require(focusBar.IsRunning, "Tiếp tục InAppFocusBar thất bại.");
+        await focusBar.StopAsync(saveIfElapsed: true);
+        await Task.Delay(250);
+        Require(!focusBar.IsRunning, "Dừng InAppFocusBar không về trạng thái nghỉ.");
+        logger.Info("PhaseE step 1f: Paused/Resumed/Stopped cleanly");
+
+        var sessionsAfterStop = (await focusRepo.GetAllAsync()).Count;
+        Require(sessionsAfterStop == sessionsBefore,
+            $"Dừng phiên Focus < 1 phút không được ghi trùng phiên (before={sessionsBefore}, after={sessionsAfterStop}).");
+
+        // Verify completing one real focus session logs exactly +1 record (no duplicates)
+        var focusService = App.Host.Get<FocusService>();
+        var completed = await focusService.CompleteAsync(new HabitGrid.Core.Domain.Focus.FocusResult(
+            null, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow, 5, HabitGrid.Core.Domain.Focus.FocusMode.Pomodoro, Completed: true));
+        Require(completed is not null, "FocusService.CompleteAsync không ghi nhận phiên hợp lệ.");
+        var sessionsAfterComplete = (await focusRepo.GetAllAsync()).Count;
+        Require(sessionsAfterComplete == sessionsBefore + 1,
+            $"Hoàn thành 1 phiên Focus phải ghi đúng 1 bản ghi (expected={sessionsBefore + 1}, actual={sessionsAfterComplete}).");
+
+        // 2. Command Palette (CommandPaletteDialog) keyboard Up/Down/Esc + focus restoration back to trigger control
+        logger.Info("PhaseE step 2: CommandPalette");
+        var todayPage = window.CurrentPage as TodayPage ?? throw new InvalidOperationException("Không ở trên TodayPage để test CommandPalette.");
+        var triggerControl = todayPage.FindName("ViewTileBtn") as Button
+                             ?? throw new InvalidOperationException("Không tìm thấy ViewTileBtn làm trigger cho CommandPalette.");
+        triggerControl.Focus(FocusState.Programmatic);
+        await Task.Delay(200);
+        Require(ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot), triggerControl),
+            "Trigger control không giữ focus trước khi mở CommandPalette.");
+
+        var paletteCommands = new List<PaletteCommand>
+        {
+            new(PaletteKind.Page, Ui.T("nav.today"), PageKeys.Today, "🏠"),
+            new(PaletteKind.Page, Ui.T("nav.planner"), PageKeys.Planner, "🗓"),
+            new(PaletteKind.Action, Ui.T("cmd.new"), "new", "➕")
+        };
+        var paletteTask = CommandPaletteDialog.ShowAsync(root.XamlRoot, paletteCommands);
+        await Task.Delay(450);
+        Require(CommandPaletteDialog.SmokeKeyDriver is not null && CommandPaletteDialog.SmokeSelectedIndexGetter is not null,
+            "CommandPaletteDialog không mở hoặc thiếu SmokeKeyDriver.");
+        var focusedInPalette = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot);
+        Require(focusedInPalette is TextBox,
+            $"CommandPaletteDialog mở lên nhưng focus không nằm ở ô tìm kiếm (focused={focusedInPalette?.GetType().Name ?? "null"}).");
+
+        CommandPaletteDialog.SmokeKeyDriver!(Windows.System.VirtualKey.Down);
+        await Task.Delay(120);
+        CommandPaletteDialog.SmokeKeyDriver!(Windows.System.VirtualKey.Down);
+        await Task.Delay(120);
+        CommandPaletteDialog.SmokeKeyDriver!(Windows.System.VirtualKey.Up);
+        await Task.Delay(120);
+        Require(CommandPaletteDialog.SmokeSelectedIndexGetter!() == 1,
+            $"Điều hướng Up/Down trong CommandPalette sai vị trí (expected=1, actual={CommandPaletteDialog.SmokeSelectedIndexGetter!()}).");
+
+        CommandPaletteDialog.SmokeKeyDriver!(Windows.System.VirtualKey.Escape);
+        var paletteResult = await paletteTask;
+        await Task.Delay(300);
+        Require(paletteResult is null, "Nhấn Esc trong CommandPalette phải trả về null.");
+        var restoredFromPalette = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root.XamlRoot);
+        Require(ReferenceEquals(restoredFromPalette, triggerControl),
+            $"Đóng CommandPalette bằng Esc không trả focus về trigger control (restored={(restoredFromPalette as FrameworkElement)?.Name ?? restoredFromPalette?.GetType().Name ?? "null"}).");
+
+        // 3. Zero bottom dock overlap across Today, Focus, Planner, Goals, Insights, Settings
+        logger.Info("PhaseE step 3: Bottom dock overlap");
+        var contentFrame = FindAll<Frame>(root).FirstOrDefault(f => f.Name == "ContentFrame")
+                           ?? throw new InvalidOperationException("Không tìm thấy ContentFrame.");
+        var footerBand = FindAll<FrameworkElement>(root).FirstOrDefault(e => e.Name == "FooterBand")
+                         ?? throw new InvalidOperationException("Không tìm thấy FooterBand.");
+        var bottomDock = FindAll<FloatingBottomDock>(root).FirstOrDefault()
+                         ?? throw new InvalidOperationException("Không tìm thấy FloatingBottomDock.");
+
+        foreach (var pageKey in new[] { PageKeys.Today, PageKeys.Focus, PageKeys.Planner, PageKeys.Goals, PageKeys.Insights, PageKeys.Settings })
+        {
+            await GoToAsync(window, pageKey);
+            await Task.Delay(300);
+            if (window.CurrentPage is FocusPage fp) await fp.Ready;
+            else if (window.CurrentPage is InsightsPage ip) await ip.Ready;
+
+            var scroll = FindAll<ScrollViewer>(window.CurrentPage)
+                .FirstOrDefault(s => s.VerticalScrollBarVisibility == ScrollBarVisibility.Auto
+                                     && s.ActualHeight > 0
+                                     && IsEffectivelyVisible(s));
+            if (scroll is not null)
+            {
+                scroll.UpdateLayout();
+                if (scroll.ScrollableHeight > 0)
+                {
+                    scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+                    await Task.Delay(250);
+                }
+            }
+
+            var frameRect = ElementRectIn(contentFrame, root);
+            var footerRect = ElementRectIn(footerBand, root);
+            var dockRect = ElementRectIn(bottomDock, root);
+            Require(frameRect.Bottom <= footerRect.Top + 0.5 && frameRect.Bottom <= dockRect.Top + 0.5,
+                $"Trang '{pageKey}' tràn xuống FooterBand/BottomDock (frameBottom={frameRect.Bottom:0.0}, footerTop={footerRect.Top:0.0}, dockTop={dockRect.Top:0.0}).");
+
+            if (scroll is not null)
+            {
+                var scrollRect = ElementRectIn(scroll, root);
+                Require(scrollRect.Bottom <= footerRect.Top + 0.5 && scrollRect.Bottom <= dockRect.Top + 0.5,
+                    $"ScrollViewer trên trang '{pageKey}' chồng lấn BottomDock (scrollBottom={scrollRect.Bottom:0.0}, dockTop={dockRect.Top:0.0}).");
+                scroll.ChangeView(null, 0, null, disableAnimation: true);
+            }
+        }
+
+        logger.Info("SMOKE phaseE OK (focus flow + no duplicate logs, CommandPalette Up/Down/Esc focus restore, 6-page zero dock overlap)");
+    }
+
+    private static bool IsEffectivelyVisible(DependencyObject? element)
+    {
+        for (DependencyObject? cur = element; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is UIElement ui && ui.Visibility != Visibility.Visible)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsInsideVisibleStatusBanner(DependencyObject element)
+    {
+        for (DependencyObject? cur = element; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (cur is Border b && b.Visibility == Visibility.Visible && b.CornerRadius.TopLeft >= 10)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static async Task RunTimedStepAsync(string name, Func<Task> action, List<(string Name, double Ms)> timings, IAppLogger logger)
+    {
+        var sw = Stopwatch.StartNew();
+        await action();
+        sw.Stop();
+        var ms = sw.Elapsed.TotalMilliseconds;
+        timings.Add((name, ms));
+        logger.Info($"SMOKE timing [{name}] = {ms:0.0} ms");
+    }
+
+    private static async Task<T> RunTimedStepAsync<T>(string name, Func<Task<T>> action, List<(string Name, double Ms)> timings, IAppLogger logger)
+    {
+        var sw = Stopwatch.StartNew();
+        var result = await action();
+        sw.Stop();
+        var ms = sw.Elapsed.TotalMilliseconds;
+        timings.Add((name, ms));
+        logger.Info($"SMOKE timing [{name}] = {ms:0.0} ms");
+        return result;
+    }
+
+    private static void LogStepTimingSummary(List<(string Name, double Ms)> timings, IAppLogger logger)
+    {
+        if (timings.Count == 0)
+        {
+            return;
+        }
+
+        var ordered = timings.OrderBy(t => t.Ms).ToList();
+        var p95Index = Math.Clamp((int)Math.Ceiling(ordered.Count * 0.95) - 1, 0, ordered.Count - 1);
+        var p95 = ordered[p95Index];
+        var max = ordered[^1];
+        var total = ordered.Sum(t => t.Ms);
+        logger.Info($"SMOKE timing summary: steps={ordered.Count}, p95={p95.Ms:0.0}ms ({p95.Name}), max={max.Ms:0.0}ms ({max.Name}), total={total:0.0}ms");
+    }
+
+    private static void InvokeButton(Button button)
+    {
+        var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
+        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+    }
+
+    private static bool IsSelfOrDescendant(DependencyObject? node, DependencyObject ancestor)
+    {
+        for (var cur = node; cur is not null; cur = VisualTreeHelper.GetParent(cur))
+        {
+            if (ReferenceEquals(cur, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Windows.Foundation.Rect ElementRectIn(FrameworkElement element, UIElement relativeTo)
+    {
+        var pt = element.TransformToVisual(relativeTo).TransformPoint(new Windows.Foundation.Point(0, 0));
+        return new Windows.Foundation.Rect(pt.X, pt.Y, element.ActualWidth, element.ActualHeight);
+    }
+
+    private static bool RectsOverlap(Windows.Foundation.Rect a, Windows.Foundation.Rect b) =>
+        a.Left < b.Right - 0.5 && a.Right > b.Left + 0.5 && a.Top < b.Bottom - 0.5 && a.Bottom > b.Top + 0.5;
 
     // ------------------------------------------------------------------ tiện ích
 

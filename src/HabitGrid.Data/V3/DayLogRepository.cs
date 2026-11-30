@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HabitGrid.Core.Domain;
 using Microsoft.Data.Sqlite;
 using Sql = HabitGrid.Data.Repositories.SqlMapping;
@@ -6,7 +7,7 @@ namespace HabitGrid.Data.V3;
 
 public sealed class DayLogRepository : RepositoryBase, IDayLogRepository
 {
-    internal const string Columns = "habit_id, day, value, status, note, mood, checked_at, updated_at, hlc";
+    internal const string Columns = "habit_id, day, value, status, note, mood, checked_at, updated_at, hlc, negative_value, substeps_done_json";
 
     public DayLogRepository(HabitGridDatabase database, IHlcClock clock, IDataChangeBus? bus = null)
         : base(database, clock, bus)
@@ -50,6 +51,118 @@ public sealed class DayLogRepository : RepositoryBase, IDayLogRepository
 
     public async Task<IReadOnlyList<DayLog>> GetAllForHabitAsync(Guid habitId, CancellationToken ct = default) =>
         await ListAsync("habit_id = $habit", c => c.Parameters.AddWithValue("$habit", habitId.ToString("D")), ct);
+
+    public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>>> GetAllForHabitsAsync(
+        IReadOnlyCollection<Guid> habitIds,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(habitIds);
+
+        var unique = habitIds.Distinct().ToList();
+        var map = new Dictionary<Guid, IReadOnlyList<DayLog>>(unique.Count);
+        if (unique.Count == 0)
+        {
+            return map;
+        }
+
+        var builders = new Dictionary<Guid, List<DayLog>>(unique.Count);
+        foreach (var id in unique)
+        {
+            builders[id] = [];
+        }
+
+        const int chunkSize = 500;
+        for (var offset = 0; offset < unique.Count; offset += chunkSize)
+        {
+            var chunk = unique.Skip(offset).Take(chunkSize).ToList();
+            var placeholders = string.Join(", ", chunk.Select((_, i) => $"$id{i}"));
+            var rows = await ListAsync(
+                $"habit_id IN ({placeholders})",
+                c =>
+                {
+                    for (var i = 0; i < chunk.Count; i++)
+                    {
+                        c.Parameters.AddWithValue($"$id{i}", chunk[i].ToString("D"));
+                    }
+                },
+                ct);
+
+            foreach (var row in rows)
+            {
+                if (builders.TryGetValue(row.HabitId, out var bucket))
+                {
+                    bucket.Add(row);
+                }
+            }
+        }
+
+        foreach (var (id, list) in builders)
+        {
+            map[id] = list;
+        }
+
+        return map;
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>>> GetRangeForHabitsAsync(
+        IReadOnlyCollection<Guid> habitIds,
+        DateOnly from,
+        DateOnly to,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(habitIds);
+
+        var unique = habitIds.Distinct().ToList();
+        var map = new Dictionary<Guid, IReadOnlyList<DayLog>>(unique.Count);
+        if (unique.Count == 0)
+        {
+            return map;
+        }
+
+        var builders = new Dictionary<Guid, List<DayLog>>(unique.Count);
+        foreach (var id in unique)
+        {
+            builders[id] = [];
+        }
+
+        var fromSql = Sql.ToSqlDate(from);
+        var toSql = Sql.ToSqlDate(to);
+
+        const int chunkSize = 500;
+        for (var offset = 0; offset < unique.Count; offset += chunkSize)
+        {
+            var chunk = unique.Skip(offset).Take(chunkSize).ToList();
+            var placeholders = string.Join(", ", chunk.Select((_, i) => $"$id{i}"));
+            var rows = await ListAsync(
+                $"habit_id IN ({placeholders}) AND day >= $from AND day <= $to",
+                c =>
+                {
+                    for (var i = 0; i < chunk.Count; i++)
+                    {
+                        c.Parameters.AddWithValue($"$id{i}", chunk[i].ToString("D"));
+                    }
+
+                    c.Parameters.AddWithValue("$from", fromSql);
+                    c.Parameters.AddWithValue("$to", toSql);
+                },
+                ct);
+
+            foreach (var row in rows)
+            {
+                if (builders.TryGetValue(row.HabitId, out var bucket))
+                {
+                    bucket.Add(row);
+                }
+            }
+        }
+
+        foreach (var (id, list) in builders)
+        {
+            map[id] = list;
+        }
+
+        return map;
+    }
 
     public async Task<IReadOnlyList<DayLog>> GetForDayAsync(DateOnly day, CancellationToken ct = default) =>
         await ListAsync("day = $day", c => c.Parameters.AddWithValue("$day", Sql.ToSqlDate(day)), ct);
@@ -113,10 +226,11 @@ public sealed class DayLogRepository : RepositoryBase, IDayLogRepository
         var stamped = log with { UpdatedAt = DateTime.UtcNow, Version = Clock.Now() };
         using (var command = Command(connection, transaction, $"""
             INSERT INTO day_logs ({Columns})
-            VALUES ($habit, $day, $value, $status, $note, $mood, $checked_at, $updated_at, $hlc)
+            VALUES ($habit, $day, $value, $status, $note, $mood, $checked_at, $updated_at, $hlc, $negative_value, $substeps_done_json)
             ON CONFLICT(habit_id, day) DO UPDATE SET
                 value = excluded.value, status = excluded.status, note = excluded.note, mood = excluded.mood,
-                checked_at = excluded.checked_at, updated_at = excluded.updated_at, hlc = excluded.hlc;
+                checked_at = excluded.checked_at, updated_at = excluded.updated_at, hlc = excluded.hlc,
+                negative_value = excluded.negative_value, substeps_done_json = excluded.substeps_done_json;
             """))
         {
             Bind(command, stamped);
@@ -173,7 +287,11 @@ public sealed class DayLogRepository : RepositoryBase, IDayLogRepository
         Mood = r.IsDBNull(5) ? null : r.GetInt32(5),
         CheckedAt = Sql.ToTimestampOrNull(r.IsDBNull(6) ? null : r.GetString(6)),
         UpdatedAt = Sql.ToTimestamp(r.GetString(7)),
-        Version = Hlc.Parse(r.GetString(8))
+        Version = Hlc.Parse(r.GetString(8)),
+        NegativeValue = r.GetInt32(9),
+        CompletedSubstepIds = r.IsDBNull(10)
+            ? null
+            : JsonSerializer.Deserialize<List<Guid>>(r.GetString(10), DomainJson.Options)
     };
 
     internal static void Bind(SqliteCommand c, DayLog l)
@@ -187,5 +305,11 @@ public sealed class DayLogRepository : RepositoryBase, IDayLogRepository
         c.Parameters.AddWithValue("$checked_at", (object?)Sql.ToSqlTimestamp(l.CheckedAt) ?? DBNull.Value);
         c.Parameters.AddWithValue("$updated_at", Sql.ToSqlTimestamp(l.UpdatedAt));
         c.Parameters.AddWithValue("$hlc", l.Version.ToString());
+        c.Parameters.AddWithValue("$negative_value", Math.Max(0, l.NegativeValue));
+        c.Parameters.AddWithValue(
+            "$substeps_done_json",
+            l.CompletedSubstepIds is { Count: > 0 } ids
+                ? JsonSerializer.Serialize(ids, DomainJson.Options)
+                : DBNull.Value);
     }
 }

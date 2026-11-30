@@ -7,13 +7,14 @@ namespace HabitGrid.Core.Tests.Widgets;
 public class IslandPlacementTests
 {
     [Theory]
-    [InlineData(null, WidgetPlacementMode.KeepPosition)]
-    [InlineData("", WidgetPlacementMode.KeepPosition)]
+    [InlineData(null, WidgetPlacementMode.TopCenter)]
+    [InlineData("", WidgetPlacementMode.TopCenter)]
     [InlineData("keep", WidgetPlacementMode.KeepPosition)]
-    [InlineData("garbage", WidgetPlacementMode.KeepPosition)]
+    [InlineData(" Keep ", WidgetPlacementMode.KeepPosition)]
+    [InlineData("garbage", WidgetPlacementMode.TopCenter)]
     [InlineData("topcenter", WidgetPlacementMode.TopCenter)]
     [InlineData(" TopCenter ", WidgetPlacementMode.TopCenter)]
-    public void Parse_IsTolerant_AndDefaultsToKeepPosition(string? stored, WidgetPlacementMode expected)
+    public void Parse_IsTolerant_AndDefaultsToTopCenter(string? stored, WidgetPlacementMode expected)
     {
         WidgetPlacements.Parse(stored).Should().Be(expected);
     }
@@ -28,12 +29,12 @@ public class IslandPlacementTests
     }
 
     [Fact]
-    public void TopCenter_CentresOnASingleMonitor_SixPixelsBelowTheTopEdge()
+    public void TopCenter_CentresOnASingleMonitor_FlushNearTopEdge()
     {
         var slot = WidgetLayout.TopCenter(0, 0, 1920, 156);
 
         slot.Left.Should().Be(882);
-        slot.Top.Should().Be(WidgetLayout.IslandTopGap).And.Be(6);
+        slot.Top.Should().Be(WidgetLayout.IslandTopGap).And.Be(0);
         (slot.Left + (156 / 2)).Should().Be(960, "tâm viên thuốc trùng tâm màn hình");
     }
 
@@ -46,7 +47,7 @@ public class IslandPlacementTests
 
         var negative = WidgetLayout.TopCenter(-1920, -1080, 1920, 156);
         negative.Left.Should().Be(-1920 + ((1920 - 156) / 2));
-        negative.Top.Should().Be(-1080 + 6);
+        negative.Top.Should().Be(-1080 + WidgetLayout.IslandTopGap);
     }
 
     [Theory]

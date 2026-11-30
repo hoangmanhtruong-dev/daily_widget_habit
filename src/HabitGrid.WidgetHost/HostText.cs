@@ -97,7 +97,7 @@ public static class HostText
 
     public static string FocusDone(int minutes) => T(
         $"Xong {minutes} phút tập trung! 🎉",
-        $"{minutes} focused minutes done! 🎉",
+        minutes == 1 ? "1 focused minute done! 🎉" : $"{minutes} focused minutes done! 🎉",
         $"{minutes}分の集中が完了！ 🎉",
         $"{minutes}분 집중 완료! 🎉");
 
@@ -178,7 +178,7 @@ public static class HostText
 
     public static string PanelRisk(int n) => T(
         $"Còn {n} thói quen nữa là giữ được chuỗi",
-        $"{n} more habit(s) to keep your streak",
+        n == 1 ? "1 more habit to keep your streak" : $"{n} more habits to keep your streak",
         $"連続記録を守るまであと{n}件",
         $"연속 기록 유지까지 {n}개 남음");
 
@@ -227,10 +227,10 @@ public static class HostText
     public static string PanelAdd => T("Thêm", "Add", "追加", "추가");
 
     public static string PanelAddLimit => T(
-        "Gói Free đã đủ số thói quen. Nâng cấp Plus để thêm.",
-        "Free plan habit limit reached. Upgrade to Plus.",
-        "無料プランの上限に達しました。Plusにアップグレードしてください。",
-        "무료 플랜 한도에 도달했습니다. Plus로 업그레이드하세요.");
+        "Gói Free đã đủ số thói quen. Nâng cấp HabitGrid Pro để thêm.",
+        "Free plan habit limit reached. Upgrade to HabitGrid Pro.",
+        "無料プランの上限に達しました。HabitGrid Proにアップグレードしてください。",
+        "무료 플랜 한도에 도달했습니다. HabitGrid Pro로 업그레이드하세요.");
 
     public static string PanelAddFailed => T("Không thêm được thói quen.", "Couldn't add the habit.", "習慣を追加できませんでした。", "습관을 추가할 수 없습니다.");
 
@@ -250,9 +250,21 @@ public static class HostText
 
     public static string PanelOpenApp => T("Mở app đầy đủ", "Open full app", "アプリを開く", "전체 앱 열기");
 
+    public static string PanelOpeningApp => T("Đang mở app…", "Opening app…", "開いています…", "앱 여는 중…");
+
     public static string IslandLater => T("Để sau", "Later", "あとで", "나중에");
 
-    public static string IslandStreak(int days) => T($"{days} ngày", $"{days} days", $"{days}日", $"{days}일");
+    public static string IslandStreak(int days) => T(
+        $"{days} ngày",
+        days == 1 ? "1 day" : $"{days} days",
+        $"{days}日",
+        $"{days}일");
+
+    public static string TodayAllDoneSub(int streak) => T(
+        streak > 0 ? $"Chuỗi {streak} ngày · quay lại ngày mai nhé!" : "Tuyệt vời! Quay lại ngày mai nhé!",
+        streak > 0 ? $"{(streak == 1 ? "1 day" : $"{streak} days")} streak · see you tomorrow!" : "Awesome! See you tomorrow!",
+        streak > 0 ? $"{streak}日連続・また明日！" : "最高！また明日！",
+        streak > 0 ? $"{streak}일 연속 · 내일 다시 만나요!" : "최고예요! 내일 만나요!");
 
     public static string IslandMore(int n) => T(
         $"+{n} việc nữa · bấm để mở",
@@ -265,4 +277,28 @@ public static class HostText
     public static string IslandNothing => T("Rảnh", "Free", "空き", "여유");
 
     public static string HubFocusEnded => T("Xong phiên Focus!", "Focus session done!", "集中セッション完了！", "포커스 세션 완료!");
+
+    public static string SlotMorning => T("Buổi sáng", "Morning", "朝", "아침");
+
+    public static string SlotAfternoon => T("Buổi chiều", "Afternoon", "午後", "오후");
+
+    public static string SlotEvening => T("Buổi tối", "Evening", "夜", "저녁");
+
+    public static string TimeOfDayEmpty => T("Không có việc trong khung giờ này", "No habits in this time slot", "この時間帯の習慣はありません", "이 시간대에 예정된 습관이 없어요");
+
+    public static string MomentumTitle => T("Đà thói quen", "Momentum", "モメンタム", "모멘텀");
+
+    public static string MomentumPeak(int peak) => T($"Đỉnh {peak}", $"Peak {peak}", $"最高 {peak}", $"최고 {peak}");
+
+    public static string DiscreetBadge => T("Kín đáo", "Discreet", "非表示", "프라이버시");
+
+    public static string MenuPinTopCenter => T("📌 Ghim giữa mép trên (Dynamic Island)", "📌 Pin Top-Center (Dynamic Island)", "📌 上部中央に固定 (Dynamic Island)", "📌 상단 중앙 고정 (Dynamic Island)");
+
+    public static string MenuFloatFreely => T("✋ Thả nổi tự do (Kéo vị trí)", "✋ Float Freely (Drag & Move)", "✋ 自由に移動 (フロート)", "✋ 자유 배치 (드래그 이동)");
+
+    public static string CornerSnoozeShort => T("30 phút", "30m", "30分", "30분");
+
+    public static string CornerSkip => T("Bỏ qua", "Skip", "スキップ", "건너뛰기");
+
+    public static string CornerDismiss => T("Đóng thông báo", "Dismiss notification", "通知を閉じる", "알림 닫기");
 }

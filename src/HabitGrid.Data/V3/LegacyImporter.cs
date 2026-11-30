@@ -240,7 +240,7 @@ public static class LegacyImporter
                 command.Transaction = transaction;
                 command.CommandText = $"""
                     INSERT OR REPLACE INTO day_logs ({DayLogRepository.Columns})
-                    VALUES ($habit, $day, $value, $status, $note, $mood, $checked_at, $updated_at, $hlc);
+                    VALUES ($habit, $day, $value, $status, $note, $mood, $checked_at, $updated_at, $hlc, $negative_value, $substeps_done_json);
                     """;
                 DayLogRepository.Bind(command, log);
                 command.ExecuteNonQuery();
@@ -354,7 +354,7 @@ public static class LegacyImporter
             command.CommandText = $"""
                 SELECT (SELECT COUNT(*) FROM habits) + (SELECT COUNT(*) FROM day_logs)
                      + (SELECT COUNT(*) FROM sync_state WHERE key = '{ImportMarkerKey}')
-                     + (SELECT COUNT(*) FROM schema_info WHERE version NOT IN ({MigrationV3Schema.SchemaVersion}, {MigrationV4Journal.SchemaVersion}, {MigrationV5V4Features.SchemaVersion}));
+                     + (SELECT COUNT(*) FROM schema_info WHERE version NOT IN ({MigrationV3Schema.SchemaVersion}, {MigrationV4Journal.SchemaVersion}, {MigrationV5V4Features.SchemaVersion}, {MigrationV6FluentStudio.SchemaVersion}, {MigrationV7ObsidianStudio.SchemaVersion}));
                 """;
             return Convert.ToInt32(await command.ExecuteScalarAsync()) == 0;
         }

@@ -19,7 +19,9 @@ namespace HabitGrid.WinUI.Moments;
 public static class ShareCardDialog
 {
     public const double CardWidth = 360;
-    public const double CardHeight = 640;
+    public const double CardHeight = 450;
+    public const int ExportWidth = 1080;
+    public const int ExportHeight = 1350;
 
     /// <summary>Phần tử thẻ đang hiện trong hộp thoại (smoke test dùng để chụp).</summary>
     public static FrameworkElement? CurrentCard { get; private set; }
@@ -144,7 +146,7 @@ public static class ShareCardDialog
         Grid.SetColumn(controls, 1);
         panel.Children.Add(controls);
 
-        var dialog = new ContentDialog
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.T("share.title"),
@@ -152,10 +154,7 @@ public static class ShareCardDialog
             PrimaryButtonText = Ui.T("share.save"),
             SecondaryButtonText = Ui.T("share.copy"),
             CloseButtonText = Ui.T("plus.close")
-        };
-
-        // ContentDialog mặc định rộng tối đa 548: nới ra để đủ chỗ cho 2 cột.
-        dialog.Resources["ContentDialogMaxWidth"] = 800.0;
+        }, HabitGrid.WinUI.Controls.Studio.StatusKind.Info, 800.0);
 
         dialog.PrimaryButtonClick += async (_, args) =>
         {
@@ -164,7 +163,7 @@ public static class ShareCardDialog
 
             try
             {
-                var bytes = await MomentCapture.RenderPngAsync(host.Child!, 1080, 1920);
+                var bytes = await MomentCapture.RenderPngAsync(host.Child!, ExportWidth, ExportHeight);
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "HabitGrid");
                 Directory.CreateDirectory(folder);
                 var path = Path.Combine(folder, $"habitgrid-{DateTime.Now:yyyyMMdd-HHmmss}.png");
@@ -190,7 +189,7 @@ public static class ShareCardDialog
 
             try
             {
-                var bytes = await MomentCapture.RenderPngAsync(host.Child!, 1080, 1920);
+                var bytes = await MomentCapture.RenderPngAsync(host.Child!, ExportWidth, ExportHeight);
                 var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
                 await stream.WriteAsync(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(bytes));
                 stream.Seek(0);

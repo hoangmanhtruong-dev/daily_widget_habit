@@ -77,6 +77,40 @@ public interface IDayLogRepository
 
     Task<IReadOnlyList<DayLog>> GetAllForHabitAsync(Guid habitId, CancellationToken ct = default);
 
+    /// <summary>Tải toàn bộ nhật ký của nhiều thói quen trong một lượt truy vấn (tránh N+1 trên trang Hôm nay).</summary>
+    async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>>> GetAllForHabitsAsync(
+        IReadOnlyCollection<Guid> habitIds,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(habitIds);
+
+        var map = new Dictionary<Guid, IReadOnlyList<DayLog>>(habitIds.Count);
+        foreach (var id in habitIds)
+        {
+            map[id] = await GetAllForHabitAsync(id, ct);
+        }
+
+        return map;
+    }
+
+    /// <summary>Tải nhật ký trong khoảng [from, to] cho nhiều thói quen trong một lượt truy vấn (tối ưu bằng index habit_id + day).</summary>
+    async Task<IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>>> GetRangeForHabitsAsync(
+        IReadOnlyCollection<Guid> habitIds,
+        DateOnly from,
+        DateOnly to,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(habitIds);
+
+        var map = new Dictionary<Guid, IReadOnlyList<DayLog>>(habitIds.Count);
+        foreach (var id in habitIds)
+        {
+            map[id] = await GetRangeAsync(id, from, to, ct);
+        }
+
+        return map;
+    }
+
     /// <summary>Mọi ghi nhận của một ngày (cho trang Hôm nay).</summary>
     Task<IReadOnlyList<DayLog>> GetForDayAsync(DateOnly day, CancellationToken ct = default);
 

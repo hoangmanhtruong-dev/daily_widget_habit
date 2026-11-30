@@ -57,7 +57,7 @@ public class PlusServiceTests
     }
 
     [Fact]
-    public async Task FreshUser_IsFree_WithFiveHabitLimit()
+    public async Task FreshUser_IsFree_WithFreeHabitLimit()
     {
         using var f = new AppFixture();
         var (service, _, live, _) = Create(f);
@@ -65,7 +65,7 @@ public class PlusServiceTests
         await service.InitializeAsync();
 
         service.Status.IsPlus.Should().BeFalse();
-        live.MaxActiveHabits.Should().Be(5);
+        live.MaxActiveHabits.Should().Be(FreeEntitlements.FreeMaxActiveHabits);
     }
 
     [Fact]
@@ -146,11 +146,11 @@ public class PlusServiceTests
     }
 
     [Fact]
-    public async Task Downgrade_With9Habits_UserChooses5_Other4ReadOnly_NoDataLost()
+    public async Task Downgrade_With12Habits_UserChooses8_Other4ReadOnly_NoDataLost()
     {
         using var f = new AppFixture();
         var habits = new List<Habit>();
-        for (var i = 0; i < 9; i++) habits.Add(await f.AddAsync($"H{i}", startDaysAgo: 10));
+        for (var i = 0; i < 12; i++) habits.Add(await f.AddAsync($"H{i}", startDaysAgo: 10));
         foreach (var h in habits) await f.LogAsync(h, AppFixture.Today.AddDays(-1), 1);
         var (service, _, _, _) = Create(f);
         await service.InitializeAsync();
@@ -158,13 +158,13 @@ public class PlusServiceTests
         var before = await service.GetAllowanceAsync();
         before.NeedsChoice.Should().BeTrue();
 
-        var chosen = habits.Where((_, i) => i % 2 == 0).Select(h => h.Id).ToList();
-        chosen.Should().HaveCount(5);
+        var chosen = habits.Take(FreeEntitlements.FreeMaxActiveHabits).Select(h => h.Id).ToList();
+        chosen.Should().HaveCount(FreeEntitlements.FreeMaxActiveHabits);
         await service.ChooseRunningAsync(chosen);
 
         var readOnly = await ReadOnlyHabits.LoadAsync(f.Settings);
-        readOnly.Should().BeEquivalentTo(habits.Where((_, i) => i % 2 == 1).Select(h => h.Id));
-        (await f.Habits.GetAllActiveAsync()).Should().HaveCount(9);
+        readOnly.Should().BeEquivalentTo(habits.Skip(FreeEntitlements.FreeMaxActiveHabits).Select(h => h.Id));
+        (await f.Habits.GetAllActiveAsync()).Should().HaveCount(12);
         foreach (var h in habits) (await f.Logs.GetAsync(h.Id, AppFixture.Today.AddDays(-1))).Should().NotBeNull();
     }
 
@@ -173,10 +173,11 @@ public class PlusServiceTests
     {
         using var f = new AppFixture();
         var habits = new List<Habit>();
-        for (var i = 0; i < 6; i++) habits.Add(await f.AddAsync($"H{i}", startDaysAgo: 10));
+        var total = FreeEntitlements.FreeMaxActiveHabits + 1;
+        for (var i = 0; i < total; i++) habits.Add(await f.AddAsync($"H{i}", startDaysAgo: 10));
         var (service, _, _, _) = Create(f);
         await service.InitializeAsync();
-        var locked = habits[5];
+        var locked = habits[^1];
         (await ReadOnlyHabits.LoadAsync(f.Settings)).Should().ContainSingle().Which.Should().Be(locked.Id);
 
         // Widget / palette / toast dùng CheckInService.
@@ -202,7 +203,7 @@ public class PlusServiceTests
     public async Task UpgradingAgain_ClearsReadOnly()
     {
         using var f = new AppFixture();
-        for (var i = 0; i < 7; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
+        for (var i = 0; i < FreeEntitlements.FreeMaxActiveHabits + 2; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
         var (service, store, _, _) = Create(f);
         await service.InitializeAsync();
         (await ReadOnlyHabits.LoadAsync(f.Settings)).Should().HaveCount(2);
@@ -314,15 +315,20 @@ public class PaywallTests
         using var f = new AppFixture();
         var store = new FakePlusStore { Products = [] };
         var service = new PlusService(store, new MemoryLicenseCache(), new LiveEntitlements(), f.Settings, f.Habits) { PromoEnabled = false };
-        var vm = new PaywallViewModel(service, PaywallSource.Settings);
 
-        await vm.LoadAsync();
+        var vmVi = new PaywallViewModel(service, PaywallSource.Settings, "vi");
+        await vmVi.LoadAsync();
+        vmVi.PricesAreReference.Should().BeTrue();
+        vmVi.Plans.Select(p => p.Price).Should().Equal("49.000 ₫", "199.000 ₫", "299.000 ₫");
+        vmVi.Plans.Should().OnlyContain(p => !p.HasTrial, "giá tham khảo không được hứa dùng thử mà Store không có (chính sách 10.8.4)");
+        vmVi.Plans.Single(p => p.Plan == PlusPlan.Yearly).SavePercent.Should().Be(66);
 
-        vm.PricesAreReference.Should().BeTrue();
-        vm.Plans.Select(p => p.Price).Should().Equal("49.000 ₫", "199.000 ₫", "299.000 ₫");
-        vm.Plans.Should().OnlyContain(p => !p.HasTrial, "giá tham khảo không được hứa dùng thử mà Store không có (chính sách 10.8.4)");
-        // 49.000 ₫ × 12 = 588.000 ₫ so với 199.000 ₫/năm.
-        vm.Plans.Single(p => p.Plan == PlusPlan.Yearly).SavePercent.Should().Be(66);
+        var vmEn = new PaywallViewModel(service, PaywallSource.Settings, "en");
+        await vmEn.LoadAsync();
+        vmEn.PricesAreReference.Should().BeTrue();
+        vmEn.Plans.Select(p => p.Price).Should().Equal("$2.99", "$19.99", "$29.99");
+        vmEn.Plans.Should().OnlyContain(p => !p.HasTrial);
+        vmEn.Plans.Single(p => p.Plan == PlusPlan.Yearly).SavePercent.Should().Be(44);
     }
 
     [Fact]
@@ -414,7 +420,8 @@ public class PlusPromoTests
     public async Task Promo_DoesNotRestart_OnLaterLaunches_AndEndsAfter30Days_WithoutLosingData()
     {
         using var f = new AppFixture();
-        for (var i = 0; i < 7; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
+        var total = FreeEntitlements.FreeMaxActiveHabits + 2;
+        for (var i = 0; i < total; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
         var now = new DateTime(2026, 11, 6, 8, 0, 0, DateTimeKind.Utc);
         var store = new FakePlusStore { IsAvailable = false };
 
@@ -431,8 +438,8 @@ public class PlusPromoTests
         var day31 = Create(f, store, () => now);
         await day31.InitializeAsync();
         day31.Status.IsPlus.Should().BeFalse();
-        (await ReadOnlyHabits.LoadAsync(f.Settings)).Should().HaveCount(2, "hết tặng: 7 thói quen → 2 chỉ đọc, không xóa gì");
-        (await f.Habits.GetAllActiveAsync()).Should().HaveCount(7);
+        (await ReadOnlyHabits.LoadAsync(f.Settings)).Should().HaveCount(2, "hết tặng: vượt 2 thói quen → 2 chỉ đọc, không xóa gì");
+        (await f.Habits.GetAllActiveAsync()).Should().HaveCount(total);
     }
 
     [Fact]

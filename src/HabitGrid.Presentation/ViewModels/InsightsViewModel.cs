@@ -2,17 +2,36 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HabitGrid.Core.Domain;
 using HabitGrid.Core.Domain.Insights;
+using HabitGrid.Core.Domain.Momentum;
 using HabitGrid.Core.Domain.Monetization;
 using HabitGrid.Presentation.Services;
 using IDayProvider = HabitGrid.Core.Services.IDayProvider;
 
 namespace HabitGrid.Presentation.ViewModels;
 
-/// <summary>Số liệu nâng cao (Plus): tương quan, tháng so với tháng, lịch năm gộp.</summary>
+/// <summary>Số liệu nâng cao (Pro): tương quan, tháng so với tháng, lịch năm gộp.</summary>
 public sealed record AdvancedData(
     IReadOnlyList<HabitCorrelation> Correlations,
     MonthComparison Months,
     HeatmapData YearHeatmap);
+
+/// <summary>Một chuỗi so sánh trong biểu đồ Multi-Habit Comparison (tối đa 4 thói quen).</summary>
+public sealed record HabitComparisonSeries(
+    Guid HabitId,
+    string HabitName,
+    string ColorHue,
+    int CurrentMomentum,
+    int CompletionRatePercent,
+    IReadOnlyList<MomentumPoint> Curve);
+
+/// <summary>Dự báo thời điểm đạt cột mốc hoàn thành (100 / 365 lần).</summary>
+public sealed record MilestoneForecast(
+    Guid HabitId,
+    string HabitName,
+    int CurrentCompletions,
+    int TargetMilestone,
+    int Remaining,
+    DateOnly? EstimatedDate);
 
 public enum InsightsRange
 {
@@ -35,6 +54,7 @@ public sealed partial class InsightsViewModel : ObservableObject
     private readonly IEntitlements _entitlements;
     private readonly ISettingsStore _settings;
     private readonly DailyMoodService _moods;
+    private readonly IStatsCalculator _stats = new StatsCalculator();
 
     public InsightsViewModel(IHabitRepository habits, IDayLogRepository logs, IDayProvider days, IEntitlements entitlements, ISettingsStore settings)
     {
@@ -45,6 +65,10 @@ public sealed partial class InsightsViewModel : ObservableObject
         _entitlements = entitlements ?? throw new ArgumentNullException(nameof(entitlements));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
     }
+
+    public RollingLogCache? LogCache { get; init; }
+
+    public IFocusRepository? Focus { get; init; }
 
     [ObservableProperty]
     private InsightsRange _range = InsightsRange.Days30;
@@ -57,10 +81,25 @@ public sealed partial class InsightsViewModel : ObservableObject
 
     public IReadOnlyList<Insight> Insights { get; private set; } = [];
 
-    /// <summary>Số liệu nâng cao; null khi chưa có Plus (giao diện hiện thẻ giới thiệu + paywall).</summary>
+    /// <summary>Số liệu nâng cao; null khi chưa có Pro (giao diện hiện thẻ giới thiệu + paywall).</summary>
     public AdvancedData? Advanced { get; private set; }
 
     public IReadOnlyList<Habit> Habits { get; private set; } = [];
+
+    /// <summary>Đường cong Momentum tổng hợp (Free xem 30 ngày, Pro xem 90/365 ngày).</summary>
+    public MomentumResult? OverallMomentum { get; private set; }
+
+    /// <summary>So sánh chồng tối đa 4 thói quen (Pro).</summary>
+    public IReadOnlyList<HabitComparisonSeries> MultiHabitComparison { get; private set; } = [];
+
+    /// <summary>Khung giờ vàng check-in phổ biến nhất (0..23 giờ địa phương), null nếu chưa có dữ liệu giờ.</summary>
+    public int? PeakCheckInHour { get; private set; }
+
+    /// <summary>Dự báo ngày chạm mốc 100 và 365 lần hoàn thành cho từng thói quen đang hoạt động.</summary>
+    public IReadOnlyList<MilestoneForecast> MilestoneForecasts { get; private set; } = [];
+
+    /// <summary>Gợi ý 100% offline từ Smart Local Coach (Pro).</summary>
+    public IReadOnlyList<CoachRecommendation> CoachRecommendations { get; private set; } = [];
 
     /// <summary>Quyền xem Insights nâng cao (P2): chỉ Plus.</summary>
     public bool CanUseAdvanced => IsPlus;
@@ -100,7 +139,7 @@ public sealed partial class InsightsViewModel : ObservableObject
 
             var today = _days.GetToday();
             var habits = await _habits.GetAllAsync();
-            var logs = await LoadLogsAsync(habits);
+            var logs = await LoadLogsAsync(habits, today);
             var from = Range switch
             {
                 InsightsRange.Days90 => today.AddDays(-89),
@@ -117,10 +156,35 @@ public sealed partial class InsightsViewModel : ObservableObject
                     AdvancedInsights.MonthOverMonth(habits, logs, today),
                     AdvancedInsights.YearHeatmap(habits, logs, today))
                 : null;
+
+            var momentumWindow = Range switch
+            {
+                InsightsRange.Days90 => 90,
+                InsightsRange.All => 365,
+                _ => 30
+            };
+            OverallMomentum = MomentumCalculator.CalculateOverall(habits, logs, today, momentumWindow);
+            MultiHabitComparison = CanUseAdvanced
+                ? CompareMultiple(Habits.Take(4).Select(h => h.Id).ToList())
+                : [];
+            PeakCheckInHour = ComputePeakCheckInHour(logs);
+            MilestoneForecasts = ComputeMilestoneForecasts(Habits, logs, today);
+
+            var dayMoods = (await _moods.AllAsync()).ToDictionary(p => p.Key, p => p.Value.Mood);
+            var focusRecords = Focus is null ? null : await Focus.GetAllAsync();
+            CoachRecommendations = CanUseAdvanced
+                ? SmartLocalCoach.Analyze(habits, logs, today, focusRecords, dayMoods)
+                : [];
+
             OnPropertyChanged(nameof(Advanced));
             OnPropertyChanged(nameof(Habits));
             OnPropertyChanged(nameof(CanUseAdvanced));
-            var dayMoods = (await _moods.AllAsync()).ToDictionary(p => p.Key, p => p.Value.Mood);
+            OnPropertyChanged(nameof(OverallMomentum));
+            OnPropertyChanged(nameof(MultiHabitComparison));
+            OnPropertyChanged(nameof(PeakCheckInHour));
+            OnPropertyChanged(nameof(MilestoneForecasts));
+            OnPropertyChanged(nameof(CoachRecommendations));
+
             Report = InsightsCalculator.Build(habits, logs, today, from > today ? today : from, dayMoods: dayMoods);
 
             var shown = await LoadShownAsync();
@@ -161,6 +225,47 @@ public sealed partial class InsightsViewModel : ObservableObject
             report.From);
     }
 
+    /// <summary>So sánh tối đa 4 thói quen cùng lúc (Pro) theo đường cong Momentum & tỷ lệ hoàn thành.</summary>
+    public IReadOnlyList<HabitComparisonSeries> CompareMultiple(IReadOnlyList<Guid> habitIds)
+    {
+        if (!CanUseAdvanced || habitIds is null || habitIds.Count == 0)
+        {
+            return [];
+        }
+
+        var today = _days.GetToday();
+        var windowDays = Range switch
+        {
+            InsightsRange.Days90 => 90,
+            InsightsRange.All => 365,
+            _ => 30
+        };
+        var from = today.AddDays(-(windowDays - 1));
+        var series = new List<HabitComparisonSeries>();
+
+        foreach (var id in habitIds.Distinct().Take(4))
+        {
+            var habit = _allHabits.FirstOrDefault(h => h.Id == id);
+            if (habit is null)
+            {
+                continue;
+            }
+
+            var habitLogs = _allLogs.Where(l => l.HabitId == id).ToList();
+            var momentum = MomentumCalculator.Calculate(habit, habitLogs, today, windowDays);
+            var rate = _stats.CompletionRate(habit, habitLogs, from, today);
+            series.Add(new HabitComparisonSeries(
+                habit.Id,
+                habit.Name,
+                habit.ColorHue,
+                momentum.CurrentScore,
+                rate is { } r ? (int)Math.Round(r * 100) : 0,
+                momentum.Curve));
+        }
+
+        return series;
+    }
+
     /// <summary>Nội dung CSV toàn bộ dữ liệu (chỉ Plus); null nếu chưa có quyền.</summary>
     public async Task<string?> ExportCsvAsync()
     {
@@ -170,19 +275,91 @@ public sealed partial class InsightsViewModel : ObservableObject
         }
 
         var habits = await _habits.GetAllAsync();
-        return CsvExporter.Export(habits, await LoadLogsAsync(habits));
+        return CsvExporter.Export(habits, await LoadLogsAsync(habits, _days.GetToday(), forceFull: true));
     }
 
-    private async Task<List<DayLog>> LoadLogsAsync(IReadOnlyList<Habit> habits)
+    private async Task<List<DayLog>> LoadLogsAsync(IReadOnlyList<Habit> habits, DateOnly today, bool forceFull = false)
     {
-        var logs = new List<DayLog>();
+        var habitIds = habits.Select(h => h.Id).ToList();
+        var useCache = LogCache is not null && !forceFull && Range != InsightsRange.All;
+        var map = useCache
+            ? await LogCache!.GetForHabitsAsync(habitIds, today)
+            : await _logs.GetAllForHabitsAsync(habitIds);
+        return map.Values.SelectMany(l => l).ToList();
+    }
 
-        foreach (var habit in habits)
+    private static int? ComputePeakCheckInHour(IReadOnlyList<DayLog> logs)
+    {
+        var counts = new int[24];
+        var any = false;
+
+        foreach (var log in logs)
         {
-            logs.AddRange(await _logs.GetAllForHabitAsync(habit.Id));
+            if (log.Status != DayStatus.Done || log.CheckedAt is not { } checkedAt)
+            {
+                continue;
+            }
+
+            var local = checkedAt.Kind == DateTimeKind.Utc ? checkedAt.ToLocalTime() : checkedAt;
+            counts[local.Hour]++;
+            any = true;
         }
 
-        return logs;
+        if (!any)
+        {
+            return null;
+        }
+
+        var bestHour = 0;
+        for (var h = 1; h < 24; h++)
+        {
+            if (counts[h] > counts[bestHour])
+            {
+                bestHour = h;
+            }
+        }
+
+        return bestHour;
+    }
+
+    private static IReadOnlyList<MilestoneForecast> ComputeMilestoneForecasts(
+        IReadOnlyList<Habit> activeHabits,
+        IReadOnlyList<DayLog> logs,
+        DateOnly today)
+    {
+        int[] milestones = [100, 365];
+        var byHabit = logs
+            .Where(l => l.Status == DayStatus.Done)
+            .GroupBy(l => l.HabitId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Day).Distinct().ToList());
+
+        var forecasts = new List<MilestoneForecast>();
+        var paceStart = today.AddDays(-29);
+
+        foreach (var habit in activeHabits)
+        {
+            var doneDays = byHabit.TryGetValue(habit.Id, out var list) ? list : [];
+            var totalDone = doneDays.Count;
+            var recentDone = doneDays.Count(d => d >= paceStart && d <= today);
+            var pacePerDay = recentDone / 30.0;
+
+            foreach (var target in milestones)
+            {
+                if (totalDone >= target)
+                {
+                    continue;
+                }
+
+                var remaining = target - totalDone;
+                DateOnly? estimated = pacePerDay > 0.05
+                    ? today.AddDays((int)Math.Ceiling(remaining / pacePerDay))
+                    : null;
+
+                forecasts.Add(new MilestoneForecast(habit.Id, habit.Name, totalDone, target, remaining, estimated));
+            }
+        }
+
+        return forecasts.OrderBy(f => f.Remaining).ToList();
     }
 
     private async Task<Dictionary<string, DateOnly>> LoadShownAsync()

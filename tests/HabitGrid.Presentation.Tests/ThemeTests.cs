@@ -89,9 +89,29 @@ public class ThemeTests
     [InlineData(ThemeMode.Light, true, false)]
     [InlineData(ThemeMode.System, true, true)]
     [InlineData(ThemeMode.System, false, false)]
+    public void MacOS_ResolvesRequestedMode(ThemeMode mode, bool systemDark, bool expectDark)
+    {
+        Themes.MacOS.Resolve(mode, systemDark).IsDark.Should().Be(expectDark);
+    }
+
+    [Theory]
+    [InlineData(ThemeMode.Dark, false, true)]
+    [InlineData(ThemeMode.Light, true, false)]
+    [InlineData(ThemeMode.System, true, true)]
+    [InlineData(ThemeMode.System, false, false)]
     public void CandyBento_ResolvesRequestedMode(ThemeMode mode, bool systemDark, bool expectDark)
     {
         Themes.CandyBento.Resolve(mode, systemDark).IsDark.Should().Be(expectDark);
+    }
+
+    [Theory]
+    [InlineData(ThemeMode.Dark, false, true)]
+    [InlineData(ThemeMode.Light, true, false)]
+    [InlineData(ThemeMode.System, true, true)]
+    [InlineData(ThemeMode.System, false, false)]
+    public void Obsidian_ResolvesRequestedMode(ThemeMode mode, bool systemDark, bool expectDark)
+    {
+        Themes.Obsidian.Resolve(mode, systemDark).IsDark.Should().Be(expectDark);
     }
 
     [Fact]
@@ -99,13 +119,26 @@ public class ThemeTests
     {
         Themes.NeonNight.Resolve(ThemeMode.Light, false).IsDark.Should().BeTrue();
         Themes.SoftPastel.Resolve(ThemeMode.Dark, true).IsDark.Should().BeFalse();
+        Themes.TokyoRain.Resolve(ThemeMode.Light, false).IsDark.Should().BeTrue();
     }
 
     [Fact]
     public void Find_UnknownId_FallsBackToDefault()
     {
-        Themes.Find("nope").Id.Should().Be(Themes.CandyBentoId);
-        Themes.Find(null).Id.Should().Be(Themes.CandyBentoId);
+        Themes.All[0].Id.Should().Be(Themes.ObsidianId);
+        Themes.Find("nope").Id.Should().Be(Themes.ObsidianId);
+        Themes.Find(null).Id.Should().Be(Themes.ObsidianId);
         Themes.All.Select(t => t.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void GraphiteTeal_MeetsWcagContrast_ForMutedTextAndOnAccentInk()
+    {
+        var palette = Themes.Obsidian.Resolve(ThemeMode.Dark, systemIsDark: true);
+
+        HabitGradient.ContrastRatio(palette.TextMuted, palette.Canvas).Should().BeGreaterThanOrEqualTo(4.5);
+        HabitGradient.ContrastRatio(palette.TextMuted, palette.Surface).Should().BeGreaterThanOrEqualTo(4.5);
+        HabitGradient.ContrastRatio("#0B1722", palette.AccentStart).Should().BeGreaterThanOrEqualTo(4.5);
+        HabitGradient.ContrastRatio("#0B1722", palette.AccentEnd).Should().BeGreaterThanOrEqualTo(4.5);
     }
 }

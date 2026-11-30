@@ -1,7 +1,28 @@
 <Page
     x:Class="HabitGrid.WinUI.Pages.FocusPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
 
-    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" />
+    <ScrollViewer x:Name="Scroll" HorizontalAlignment="Stretch" VerticalScrollBarVisibility="Auto" Background="Transparent">
+        <Grid x:Name="StudioCanvas" MaxWidth="1180" Padding="18,12,18,24" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Compact 1-line Studio Header -->
+            <ContentPresenter x:Name="HeaderHost" Grid.Row="0" HorizontalContentAlignment="Stretch" />
+
+            <!-- Responsive 12-col ratio (7* : 5* Desktop >= 960 DIP | Stacked < 960 DIP) -->
+            <Grid x:Name="ColumnsGrid" Grid.Row="1" ColumnSpacing="14" RowSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="7*" />
+                    <ColumnDefinition Width="5*" />
+                </Grid.ColumnDefinitions>
+                <ContentPresenter x:Name="LeftColumnHost" Grid.Column="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" />
+                <ContentPresenter x:Name="RightColumnHost" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" />
+            </Grid>
+        </Grid>
+    </ScrollViewer>
 </Page>

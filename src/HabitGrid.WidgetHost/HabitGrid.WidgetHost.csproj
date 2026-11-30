@@ -13,6 +13,7 @@
     <!-- Tên hiển thị trên toast của Windows (ToastNotificationManagerCompat lấy từ thông tin sản phẩm). -->
     <Product>HabitGrid</Product>
     <AssemblyTitle>HabitGrid</AssemblyTitle>
+    <ApplicationIcon>..\HabitGrid.Package\Images\HabitGrid.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,13 +25,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Dùng lại khay hệ thống Win32 của v1 (không phụ thuộc WinForms). -->
-    <Compile Include="..\HabitGrid.App\SystemTrayManager.cs" Link="Shared\SystemTrayManager.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
     <!-- Hình Buddy/phụ kiện (Microsoft Fluent Emoji, MIT; xem docs/third-party): WPF không vẽ được emoji màu. -->
     <Resource Include="Assets\Buddy\*.png" />
+    <None Include="..\HabitGrid.Package\Images\HabitGrid.ico" Link="HabitGrid.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

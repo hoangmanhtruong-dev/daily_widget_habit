@@ -23,25 +23,27 @@ public enum WidgetLayoutMode
     Separate
 }
 
-/// <summary>Vị trí của widget gộp trên màn hình.</summary>
-public enum WidgetPlacementMode
-{
-    /// <summary>Giữ vị trí hiện tại (góc phải mặc định hoặc nơi người dùng đã kéo tới).</summary>
-    KeepPosition,
+    /// <summary>Vị trí của widget gộp trên màn hình.</summary>
+    public enum WidgetPlacementMode
+    {
+        /// <summary>Giữ vị trí hiện tại (góc phải mặc định hoặc nơi người dùng đã kéo tới).</summary>
+        KeepPosition,
 
-    /// <summary>"Dynamic Island": viên thuốc ghim giữa mép trên màn hình chính, luôn nằm trên cùng.</summary>
-    TopCenter
-}
+        /// <summary>"Dynamic Island": viên thuốc ghim giữa mép trên màn hình chính, luôn nằm trên cùng.</summary>
+        TopCenter
+    }
 
-public static class WidgetPlacements
-{
-    public const string SettingKey = "widgets.placement";
+    public static class WidgetPlacements
+    {
+        public const string SettingKey = "widgets.placement";
 
-    public static WidgetPlacementMode Parse(string? stored) =>
-        string.Equals(stored?.Trim(), "topcenter", StringComparison.OrdinalIgnoreCase) ? WidgetPlacementMode.TopCenter : WidgetPlacementMode.KeepPosition;
+        public static WidgetPlacementMode Parse(string? stored) =>
+            string.Equals(stored?.Trim(), "keep", StringComparison.OrdinalIgnoreCase)
+                ? WidgetPlacementMode.KeepPosition
+                : WidgetPlacementMode.TopCenter;
 
-    public static string ToStored(WidgetPlacementMode placement) => placement == WidgetPlacementMode.TopCenter ? "topcenter" : "keep";
-}
+        public static string ToStored(WidgetPlacementMode placement) => placement == WidgetPlacementMode.TopCenter ? "topcenter" : "keep";
+    }
 
 /// <summary>Các mục trong widget gộp.</summary>
 [Flags]
@@ -99,26 +101,27 @@ public static class WidgetLayout
     public const int HubHeight = 64;
     public const int Gap = 12;
 
-    // Chế độ "Dynamic Island" (giữa mép trên).
-    // Trạng thái nghỉ: vòng Buddy + tên việc + dòng phụ + các chip (+1, ✓ n/m, 🔥 chuỗi).
-    public const int IslandRestWidth = 380;
-    public const int IslandRestHeight = 56;
+    // Chế độ "Dynamic Island" (tai thỏ sát mép trên màn hình).
+    // Trạng thái nghỉ nhỏ gọn (34 px): hai tai thỏ mỗi bên 10 px + Buddy + 1 dòng tên việc/đồng hồ + nút ✓/+1 + 🔥 chuỗi.
+    public const int IslandEarWidth = 10;
+    public const int IslandRestWidth = 256;
+    public const int IslandRestHeight = 34;
 
-    /// <summary>Xong hết / không có việc: bỏ nút +1 nên ngắn hơn.</summary>
-    public const int IslandDoneWidth = 330;
+    /// <summary>Xong hết / không có việc: bỏ nút +1 nên gọn hơn nữa.</summary>
+    public const int IslandDoneWidth = 220;
 
-    /// <summary>Nghỉ khi đang Focus: rộng cố định để đồng hồ đổi số mỗi giây không làm viên thuốc co giãn.</summary>
-    public const int IslandFocusWidth = 380;
+    /// <summary>Nghỉ khi đang Focus: rộng cố định để đồng hồ đổi số mỗi giây không làm tai thỏ rung lắc.</summary>
+    public const int IslandFocusWidth = 256;
 
-    /// <summary>Kiểu "siêu gọn": chỉ Buddy và các chip.</summary>
-    public const int IslandMiniWidth = 170;
-    public const int IslandMiniHeight = 46;
+    /// <summary>Kiểu "siêu gọn": chỉ Buddy và chuỗi.</summary>
+    public const int IslandMiniWidth = 176;
+    public const int IslandMiniHeight = 30;
 
     public const int IslandListWidth = 380;
-    public const int IslandPanelWidth = 420;
+    public const int IslandPanelWidth = 436;
 
-    /// <summary>Khoảng cách từ mép trên của màn hình tới viên thuốc, pixel vật lý.</summary>
-    public const int IslandTopGap = 6;
+    /// <summary>Khoảng cách từ mép trên màn hình tới đỉnh tai thỏ (0 px = dính sát cạnh trên).</summary>
+    public const int IslandTopGap = 0;
 
     public readonly record struct Item(string Key, int Width, int Height);
 

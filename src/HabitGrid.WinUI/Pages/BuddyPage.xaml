@@ -1,7 +1,8 @@
 <Page
     x:Class="HabitGrid.WinUI.Pages.BuddyPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
 
-    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" />
+    <ScrollViewer x:Name="Scroll" MaxWidth="1260" HorizontalAlignment="Stretch" VerticalScrollBarVisibility="Auto" Background="Transparent" />
 </Page>

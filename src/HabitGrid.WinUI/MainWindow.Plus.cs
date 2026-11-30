@@ -26,18 +26,18 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Gọi một lần khi mở app, trước khi vào trang đầu tiên.</summary>
-    private async Task InitializePlusAsync()
+    /// <summary>Áp quyền từ cache cục bộ ngay lúc khởi động (không chặn UI chờ Store qua mạng).</summary>
+    private async Task InitializePlusCachedAsync()
     {
         var plus = App.Host.Get<PlusService>();
 
         try
         {
-            await plus.InitializeAsync();
+            await plus.ApplyCachedOnlyAsync();
         }
         catch (Exception ex)
         {
-            App.Host.Get<IAppLogger>().Error("Khởi tạo Plus lỗi", ex);
+            App.Host.Get<IAppLogger>().Error("Áp quyền Plus cục bộ lỗi", ex);
         }
 
         await ApplyThemeAccessAsync();
@@ -68,13 +68,26 @@ public sealed partial class MainWindow
         };
     }
 
-    /// <summary>Theme đang chọn không còn quyền (hết Plus, chưa đủ level) thì hiện Candy Bento, giữ nguyên lựa chọn đã lưu.</summary>
+    /// <summary>Xác minh lại quyền Plus với Microsoft Store ở chế độ nền sau khi UI đã hiển thị.</summary>
+    private static async Task RefreshPlusOnlineInBackgroundAsync()
+    {
+        try
+        {
+            await App.Host.Get<PlusService>().RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            App.Host.Get<IAppLogger>().Error("Làm mới quyền Plus từ Store lỗi", ex);
+        }
+    }
+
+    /// <summary>Theme đang chọn không còn quyền (hết Plus, chưa đủ level) thì hiện macOS, giữ nguyên lựa chọn đã lưu.</summary>
     private async Task ApplyThemeAccessAsync()
     {
         var plus = App.Host.Get<PlusService>();
         var level = (await App.Host.Get<IProfileRepository>().GetAsync()).Level;
         var unlocked = ThemeAccess.IsUnlocked(_theme.Theme.Id, plus.Status.IsPlus, level);
-        var desired = unlocked ? null : Themes.CandyBento;
+        var desired = unlocked ? null : Themes.Obsidian;
 
         // Phông riêng cũng là quyền Plus: hết Plus thì lần mở sau về phông mặc định, nhưng lựa chọn đã lưu được giữ để nâng cấp lại là dùng tiếp.
         var savedFont = await App.Host.Get<HabitGrid.Core.Domain.ISettingsStore>().GetAsync(HabitGrid.Core.Domain.AppFonts.SettingKey);

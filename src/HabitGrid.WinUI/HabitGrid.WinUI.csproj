@@ -13,6 +13,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <EnableMsixTooling>true</EnableMsixTooling>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\HabitGrid.Package\Images\HabitGrid.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,11 +25,13 @@
 
   <ItemGroup>
     <Content Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\HabitGrid.Package\Images\HabitGrid.ico" Link="HabitGrid.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\HabitGrid.Core\HabitGrid.Core.csproj" />
     <ProjectReference Include="..\HabitGrid.Data\HabitGrid.Data.csproj" />
+    <ProjectReference Include="..\HabitGrid.Platform\HabitGrid.Platform.csproj" />
     <ProjectReference Include="..\HabitGrid.Presentation\HabitGrid.Presentation.csproj" />
   </ItemGroup>
 

@@ -169,8 +169,10 @@ public sealed partial class HubWidgetWindow
         nameRow.Children.Add(name);
         var pill = new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.FromArgb(0x40, 0xA7, 0x8B, 0xFA)),
+            CornerRadius = new CornerRadius(10),
+            Background = WidgetStyle.AccentSoftGradient(0x36),
+            BorderBrush = WidgetStyle.AccentBorderBrush(0x55),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 1, 8, 1),
             Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -256,8 +258,10 @@ public sealed partial class HubWidgetWindow
         {
             var tile = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+                CornerRadius = new CornerRadius(12),
+                Background = WidgetStyle.CardFillBrush(dark: true),
+                BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 8, 12, 8),
                 Margin = new Thickness(0, 0, i < 2 ? 8 : 0, 0)
             };
@@ -282,21 +286,25 @@ public sealed partial class HubWidgetWindow
         {
             Height = TabsHeight,
             CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            Background = WidgetStyle.CardElevatedBrush(dark: true),
+            BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(3)
         };
         var grid = new UniformGrid { Rows = 1 };
 
         foreach (var tab in tabs)
         {
-            var label = Text(tab switch { PanelTab.Week => HostText.PanelTabWeek, PanelTab.Goals => HostText.PanelTabGoals, _ => HostText.Today }, 12, bold: true, opacity: tab == active ? 1 : 0.7);
+            var label = Text(tab switch { PanelTab.Week => HostText.PanelTabWeek, PanelTab.Goals => HostText.PanelTabGoals, _ => HostText.Today }, 12, bold: true, opacity: tab == active ? 1 : 0.72);
             label.HorizontalAlignment = HorizontalAlignment.Center;
             label.VerticalAlignment = VerticalAlignment.Center;
             var item = new Border
             {
                 CornerRadius = new CornerRadius(8),
                 Cursor = Cursors.Hand,
-                Background = tab == active ? new SolidColorBrush(Color.FromArgb(0x59, 0x7C, 0x5C, 0xFF)) : Brushes.Transparent,
+                Background = tab == active ? WidgetStyle.AccentSoftGradient(0x42) : Brushes.Transparent,
+                BorderBrush = tab == active ? WidgetStyle.AccentBorderBrush(0x78) : Brushes.Transparent,
+                BorderThickness = new Thickness(tab == active ? 1 : 0),
                 Child = label
             };
             var picked = tab;
@@ -331,7 +339,7 @@ public sealed partial class HubWidgetWindow
             var line = new Grid { Height = 28 };
             line.ColumnDefinitions.Add(new ColumnDefinition());
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var name = Text($"{IconText(row.Icon)} {row.Name}  🔥{row.Streak}", 12);
+            var name = Text($"{IconText(row.Icon)} {DisplayName(row.Name)}  🔥{row.Streak}", 12);
             name.VerticalAlignment = VerticalAlignment.Center;
             line.Children.Add(name);
             var strip = MultiGridWidgetWindow.Strip(row);
@@ -359,7 +367,7 @@ public sealed partial class HubWidgetWindow
             Grid.SetColumn(d, 1);
             line.Children.Add(d);
             block.Children.Add(line);
-            var bar = Bar(fraction, ExpandedWidth - 32 - 2, Color.FromRgb(139, 92, 246), Color.FromRgb(236, 72, 153), 4);
+            var bar = Bar(fraction, ExpandedWidth - 32 - 2, WidgetStyle.AccentMint, WidgetStyle.AccentTeal, 4);
             bar.Margin = new Thickness(0, 4, 0, 0);
             block.Children.Add(bar);
             stack.Children.Add(block);
@@ -434,13 +442,16 @@ public sealed partial class HubWidgetWindow
         var card = new Border
         {
             Height = RowHeight,
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            CornerRadius = new CornerRadius(12),
+            Background = WidgetStyle.CardFillBrush(dark: true),
+            BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+            BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 0, RowGap),
             Padding = new Thickness(10, 0, 10, 0)
         };
 
         var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -451,9 +462,9 @@ public sealed partial class HubWidgetWindow
             Width = 24,
             Height = 24,
             CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1.5),
-            BorderBrush = new SolidColorBrush(done ? Green : Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF)),
-            Background = done ? new SolidColorBrush(Green) : Brushes.Transparent,
+            BorderThickness = new Thickness(done ? 0 : 1.5),
+            BorderBrush = new SolidColorBrush(done ? Colors.Transparent : Color.FromArgb(0x88, 0xB8, 0xC7, 0xE0)),
+            Background = done ? WidgetStyle.AccentGradient() : Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand
         };
@@ -461,6 +472,7 @@ public sealed partial class HubWidgetWindow
         if (done)
         {
             var tick = Text("✓", 13, bold: true);
+            tick.Foreground = WidgetStyle.Brush(WidgetStyle.OnAccent);
             tick.HorizontalAlignment = HorizontalAlignment.Center;
             tick.VerticalAlignment = VerticalAlignment.Center;
             tick.TextTrimming = TextTrimming.None;
@@ -469,9 +481,16 @@ public sealed partial class HubWidgetWindow
 
         grid.Children.Add(circle);
 
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0) };
+        var emoji = Emoji(WidgetStyle.ExtractEmoji(item.Habit.Icon.Value), 14);
+        emoji.VerticalAlignment = VerticalAlignment.Center;
+        emoji.Margin = new Thickness(8, 0, 2, 0);
+        Grid.SetColumn(emoji, 1);
+        grid.Children.Add(emoji);
+
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 8, 0) };
         var isGoal = HabitGrid.Core.Domain.GoalOfTheDayRules.IsGoal(goalOfDayHabitId, item.Id);
-        var name = Text(isGoal ? $"🎯 {item.Name}" : item.Name, 13, bold: true, opacity: done || item.IsSkipped ? 0.5 : 1);
+        var displayName = DisplayName(item);
+        var name = Text(isGoal ? $"🎯 {displayName}" : displayName, 13, bold: true, opacity: done || item.IsSkipped ? 0.72 : 1);
 
         if (done)
         {
@@ -487,7 +506,7 @@ public sealed partial class HubWidgetWindow
             texts.Children.Add(segments);
         }
 
-        Grid.SetColumn(texts, 1);
+        Grid.SetColumn(texts, 2);
         grid.Children.Add(texts);
 
         if (stats is not null)
@@ -496,10 +515,10 @@ public sealed partial class HubWidgetWindow
             var flame = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Opacity = streak == 0 ? 0.5 : 1, Margin = new Thickness(0, 0, 8, 0) };
             flame.Children.Add(Emoji("🔥", 11));
             var number = Text(streak.ToString(CultureInfo.InvariantCulture), 11, bold: true);
-            number.Foreground = new SolidColorBrush(streak == 0 ? Colors.White : Amber);
+            number.Foreground = WidgetStyle.Brush(streak == 0 ? WidgetStyle.TextPrimaryDark : Amber);
             number.Margin = new Thickness(3, 0, 0, 0);
             flame.Children.Add(number);
-            Grid.SetColumn(flame, 2);
+            Grid.SetColumn(flame, 3);
             grid.Children.Add(flame);
         }
 
@@ -511,8 +530,8 @@ public sealed partial class HubWidgetWindow
             value.Margin = new Thickness(8, 0, 8, 0);
             value.VerticalAlignment = VerticalAlignment.Center;
             controls.Children.Add(value);
-            controls.Children.Add(RoundButton("+", 24, () => adjust(item, 1), Violet, 13));
-            Grid.SetColumn(controls, 3);
+            controls.Children.Add(RoundButton("+", 24, () => adjust(item, 1), fill: Color.FromArgb(0x28, 0x2D, 0xD4, 0xBF), fontSize: 13, borderBrush: WidgetStyle.AccentBorderBrush(0x70)));
+            Grid.SetColumn(controls, 4);
             grid.Children.Add(controls);
         }
 
@@ -520,6 +539,7 @@ public sealed partial class HubWidgetWindow
         async void Toggle(object? sender, MouseButtonEventArgs e)
         {
             e.Handled = true;
+            WidgetStyle.PlayBounce(card, 0.97);
 
             if (OnToggle is { } toggle && !item.IsSkipped)
             {
@@ -548,14 +568,15 @@ public sealed partial class HubWidgetWindow
             Width = 16,
             Height = 16,
             CornerRadius = new CornerRadius(4),
-            BorderThickness = new Thickness(1.5),
-            BorderBrush = new SolidColorBrush(todo.IsDone ? Violet : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
-            Background = todo.IsDone ? new SolidColorBrush(Violet) : Brushes.Transparent,
+            BorderThickness = new Thickness(todo.IsDone ? 0 : 1.5),
+            BorderBrush = new SolidColorBrush(todo.IsDone ? Accent : Color.FromArgb(0x88, 0xB8, 0xC7, 0xE0)),
+            Background = todo.IsDone ? WidgetStyle.AccentGradient() : Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center,
             Child = todo.IsDone ? Text("✓", 10, bold: true) : null
         };
         if (box.Child is TextBlock tb)
         {
+            tb.Foreground = WidgetStyle.Brush(WidgetStyle.OnAccent);
             tb.HorizontalAlignment = HorizontalAlignment.Center;
             tb.VerticalAlignment = VerticalAlignment.Center;
         }
@@ -603,7 +624,9 @@ public sealed partial class HubWidgetWindow
             {
                 CornerRadius = new CornerRadius(2),
                 Margin = new Thickness(0, 0, i < count - 1 ? 3 : 0, 0),
-                Background = new SolidColorBrush(i < filled ? (done ? Green : Violet) : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF))
+                Background = i < filled
+                    ? WidgetStyle.Brush(done ? Green : Teal)
+                    : WidgetStyle.TrackBrush(dark: true)
             };
             Grid.SetColumn(segment, i);
             grid.Children.Add(segment);
@@ -623,15 +646,15 @@ public sealed partial class HubWidgetWindow
         {
             Text = _addText,
             Background = Brushes.Transparent,
-            Foreground = Brushes.White,
-            CaretBrush = Brushes.White,
+            Foreground = WidgetStyle.Brush(WidgetStyle.TextPrimaryDark),
+            CaretBrush = WidgetStyle.Brush(WidgetStyle.AccentMint),
             BorderThickness = new Thickness(0),
             FontSize = 12,
             VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(10, 0, 8, 0),
             MaxLength = 60
         };
-        var hint = Text(HostText.PanelAddPlaceholder, 12, opacity: 0.5);
+        var hint = Text(HostText.PanelAddPlaceholder, 12, opacity: 0.65);
         hint.Margin = new Thickness(12, 0, 0, 0);
         hint.VerticalAlignment = VerticalAlignment.Center;
         hint.IsHitTestVisible = false;
@@ -640,8 +663,8 @@ public sealed partial class HubWidgetWindow
         var field = new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            Background = WidgetStyle.CardElevatedBrush(dark: true),
+            BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
             BorderThickness = new Thickness(1),
             Child = new Grid { Children = { box, hint } }
         };
@@ -695,19 +718,19 @@ public sealed partial class HubWidgetWindow
             }
         };
 
-        var perDay = Chip(ChipText(HostText.PanelPerDay(_addTarget)), Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), () =>
+        var perDay = Chip(ChipText(HostText.PanelPerDay(_addTarget)), WidgetStyle.DockGlassColor(dark: true), () =>
         {
             var next = Array.IndexOf(AddTargets, _addTarget) + 1;
             _addTarget = AddTargets[next % AddTargets.Length];
             Render();
             return Task.CompletedTask;
-        });
+        }, borderBrush: WidgetStyle.SurfaceRimBrush(dark: true));
         perDay.Height = AddHeight - 4;
         perDay.CornerRadius = new CornerRadius(10);
         Grid.SetColumn(perDay, 1);
         row.Children.Add(perDay);
 
-        var button = Chip(ChipText(HostText.PanelAdd), Violet, Submit);
+        var button = Chip(ChipText(HostText.PanelAdd, WidgetStyle.OnAccent), Accent, Submit, WidgetStyle.AccentGradient());
         button.Height = AddHeight - 4;
         button.CornerRadius = new CornerRadius(10);
         Grid.SetColumn(button, 2);
@@ -731,7 +754,9 @@ public sealed partial class HubWidgetWindow
         {
             Height = FocusHeight,
             CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            Background = WidgetStyle.CardFillBrush(dark: true),
+            BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 0, 10, 0)
         };
         var row = new Grid();
@@ -756,7 +781,7 @@ public sealed partial class HubWidgetWindow
 
         if (focus is not null)
         {
-            var stop = Chip(ChipText(HostText.PanelFocusStop), Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF), () => OnStopFocus?.Invoke() ?? Task.CompletedTask);
+            var stop = Chip(ChipText(HostText.PanelFocusStop), WidgetStyle.DockGlassColor(dark: true), () => OnStopFocus?.Invoke() ?? Task.CompletedTask, borderBrush: WidgetStyle.SurfaceRimBrush(dark: true));
             Grid.SetColumn(stop, 2);
             row.Children.Add(stop);
         }
@@ -768,12 +793,16 @@ public sealed partial class HubWidgetWindow
             {
                 var picked = minutes;
                 var selected = minutes == _focusMinutes;
-                var choice = Chip(ChipText(minutes.ToString(CultureInfo.InvariantCulture) + "'"), selected ? Color.FromArgb(0x66, 0x7C, 0x5C, 0xFF) : Colors.Transparent, () =>
-                {
-                    _focusMinutes = picked;
-                    Render();
-                    return Task.CompletedTask;
-                });
+                var choice = Chip(
+                    ChipText(minutes.ToString(CultureInfo.InvariantCulture) + "'"),
+                    selected ? Color.FromArgb(0x38, 0x2D, 0xD4, 0xBF) : Colors.Transparent,
+                    () =>
+                    {
+                        _focusMinutes = picked;
+                        Render();
+                        return Task.CompletedTask;
+                    },
+                    borderBrush: selected ? WidgetStyle.AccentBorderBrush(0x78) : null);
                 choice.MinWidth = 30;
                 choice.Margin = new Thickness(2, 0, 0, 0);
                 choices.Children.Add(choice);
@@ -782,7 +811,7 @@ public sealed partial class HubWidgetWindow
             Grid.SetColumn(choices, 1);
             row.Children.Add(choices);
 
-            var start = Chip(ChipText(HostText.PanelFocusStart), Violet, () => OnStartFocus?.Invoke(_focusMinutes) ?? Task.CompletedTask);
+            var start = Chip(ChipText(HostText.PanelFocusStart, WidgetStyle.OnAccent), Accent, () => OnStartFocus?.Invoke(_focusMinutes) ?? Task.CompletedTask, WidgetStyle.AccentGradient());
             start.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetColumn(start, 2);
             row.Children.Add(start);
@@ -808,13 +837,22 @@ public sealed partial class HubWidgetWindow
         }
 
         var open = Text(HostText.PanelOpenApp, 11, bold: true);
-        open.Foreground = new SolidColorBrush(Color.FromRgb(167, 139, 250));
+        open.Foreground = WidgetStyle.Brush(WidgetStyle.AccentMint);
         open.VerticalAlignment = VerticalAlignment.Center;
         open.Cursor = Cursors.Hand;
         open.MouseLeftButtonDown += (_, e) => e.Handled = true;
         open.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
+            WidgetStyle.PlayBounce(open, 0.94);
+            open.Text = HostText.PanelOpeningApp;
+            var reset = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2200) };
+            reset.Tick += (_, _) =>
+            {
+                reset.Stop();
+                open.Text = HostText.PanelOpenApp;
+            };
+            reset.Start();
             OnOpenApp?.Invoke();
         };
         Grid.SetColumn(open, 1);

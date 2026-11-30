@@ -13,6 +13,8 @@ public sealed class HabitGridDatabase : IDisposable, IAsyncDisposable
     public const int CurrentSchemaVersion = 2;
 
     private readonly SqliteConnection? _keepAliveConnection;
+    private readonly object _walGate = new();
+    private bool _walApplied;
     private bool _disposed;
 
     private HabitGridDatabase(string connectionString, string? databasePath, SqliteConnection? keepAliveConnection)
@@ -64,7 +66,8 @@ public sealed class HabitGridDatabase : IDisposable, IAsyncDisposable
             DataSource = fullPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared,
-            Pooling = true
+            Pooling = true,
+            DefaultTimeout = 5
         }.ToString();
 
         return new HabitGridDatabase(connectionString, fullPath, null);
@@ -110,13 +113,27 @@ public sealed class HabitGridDatabase : IDisposable, IAsyncDisposable
         return connection;
     }
 
-    /// <summary>Áp dụng các PRAGMA bắt buộc theo đặc tả.</summary>
-    private static void ApplyPragmas(SqliteConnection connection)
+    /// <summary>Áp dụng các PRAGMA bắt buộc theo đặc tả (chỉ thiết lập WAL một lần cho mỗi thể hiện CSDL).</summary>
+    private void ApplyPragmas(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
+        var applyWal = false;
+        if (!_walApplied)
+        {
+            lock (_walGate)
+            {
+                if (!_walApplied)
+                {
+                    _walApplied = true;
+                    applyWal = true;
+                }
+            }
+        }
 
-        // WAL cho phép đọc/ghi song song; foreign_keys bật ràng buộc khóa ngoại; synchronous = NORMAL cân bằng an toàn và tốc độ.
-        command.CommandText = "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;";
+        // busy_timeout=5000 tránh SQLITE_BUSY khi WinUI và WidgetHost ghi song song; WAL bật 1 lần để tránh khóa thừa.
+        command.CommandText = applyWal
+            ? "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;"
+            : "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;";
         command.ExecuteNonQuery();
     }
 

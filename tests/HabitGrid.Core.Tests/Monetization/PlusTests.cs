@@ -100,8 +100,10 @@ public class EntitlementsTests
     }
 
     [Theory]
+    [InlineData(ThemeAccess.MacOS, false, 1, true)]
     [InlineData(ThemeAccess.CandyBento, false, 1, true)]
     [InlineData(ThemeAccess.NeonNight, false, 1, true)]
+    [InlineData(ThemeAccess.Obsidian, false, 1, true)]
     [InlineData(ThemeAccess.SoftPastel, false, 9, false)]
     [InlineData(ThemeAccess.SoftPastel, false, 10, true)]
     [InlineData(ThemeAccess.SoftPastel, true, 1, true)]

@@ -264,4 +264,15 @@ internal static class WindowInterop
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+
+    internal const uint IMAGE_ICON = 1;
+    internal const uint LR_LOADFROMFILE = 0x00000010;
+    internal const int SM_CXSMICON = 49;
+    internal const int SM_CYSMICON = 50;
+
+    [DllImport("user32.dll")]
+    internal static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    internal static extern IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
 }

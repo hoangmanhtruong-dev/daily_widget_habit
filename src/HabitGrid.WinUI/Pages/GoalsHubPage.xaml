@@ -1,0 +1,153 @@
+<Page
+    x:Class="HabitGrid.WinUI.Pages.GoalsHubPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:HabitGrid.WinUI.Controls"
+    NavigationCacheMode="Required">
+
+    <Grid RowDefinitions="Auto,*" Padding="18,12,18,0">
+        <!-- Top Hub Bar: Responsive Segmented Sub-Hub Switcher + Horizon Filter / New Goal -->
+        <Grid x:Name="TopHubBar" Margin="0,0,0,12" ColumnSpacing="12" RowSpacing="8" SizeChanged="OnTopHubBarSizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border Style="{StaticResource SubHubSegmentedBar}" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="TabGoals" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabGoalsClick" />
+                    <Button x:Name="TabHabits" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabHabitsClick" />
+                    <Button x:Name="TabProtocols" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                            FontSize="12.5" FontWeight="SemiBold" Click="OnTabProtocolsClick" />
+                </StackPanel>
+            </Border>
+
+            <controls:WrapPanel x:Name="GoalsHeaderControls" Grid.Column="2" Grid.Row="0" HorizontalSpacing="6" VerticalSpacing="6" VerticalAlignment="Center">
+                <Button x:Name="FilterAll" Content="All" Style="{StaticResource MonochromePillButton}" Click="OnHorizonFilterClick" Tag="" />
+                <Button x:Name="FilterM" Content="M" Style="{StaticResource MonochromePillButton}" Click="OnHorizonFilterClick" Tag="Month" />
+                <Button x:Name="FilterQ" Content="Q" Style="{StaticResource MonochromePillButton}" Click="OnHorizonFilterClick" Tag="Quarter" />
+                <Button x:Name="FilterY" Content="Y" Style="{StaticResource MonochromePillButton}" Click="OnHorizonFilterClick" Tag="Year" />
+                <Button x:Name="Filter5Y" Content="5Y" Style="{StaticResource MonochromePillButton}" Click="OnHorizonFilterClick" Tag="FiveYear" />
+                <Button x:Name="NewGoalBtn" Style="{StaticResource PrimaryCtaStyle}"
+                        Padding="14,6" MinHeight="32" FontSize="12.5" Click="OnNewGoalClick" />
+            </controls:WrapPanel>
+        </Grid>
+
+        <!-- Sub-Tab 1: Goals Roadmap Bento Grid -->
+        <ScrollViewer x:Name="GoalsRoadmapView" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="1220" Spacing="14" Padding="0,0,0,24">
+                <!-- Consolidated 1-Row KPI Summary Strip -->
+                <Border Style="{StaticResource BentoModuleBorder}" Padding="0">
+                    <Grid x:Name="GoalsSummaryGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2" Padding="16,12">
+                            <TextBlock x:Name="StatGoalsLabel" Text="ACTIVE GOALS" Style="{StaticResource SectionHeaderStyle}" />
+                            <TextBlock x:Name="StatGoalsValue" Text="0" Style="{StaticResource MetricNumberStyle}" FontSize="24" />
+                        </StackPanel>
+                        <Border Grid.Column="1" Width="1" Background="{StaticResource StrokeSubtleBrush}" Margin="0,12" />
+                        <StackPanel Grid.Column="2" Spacing="2" Padding="16,12">
+                            <TextBlock x:Name="StatStrengthLabel" Text="HABIT STRENGTH" Style="{StaticResource SectionHeaderStyle}" />
+                            <TextBlock x:Name="StatStrengthValue" Text="0%" Style="{StaticResource MetricNumberStyle}" FontSize="24"
+                                       Foreground="{StaticResource AccentBrandBrush}" />
+                        </StackPanel>
+                        <Border Grid.Column="3" Width="1" Background="{StaticResource StrokeSubtleBrush}" Margin="0,12" />
+                        <StackPanel Grid.Column="4" Spacing="2" Padding="16,12">
+                            <TextBlock x:Name="StatProtocolsLabel" Text="PROTOCOLS CATALOG" Style="{StaticResource SectionHeaderStyle}" />
+                            <TextBlock x:Name="StatProtocolsValue" Text="12" Style="{StaticResource MetricNumberStyle}" FontSize="24" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Responsive Bento Goal Cards (6+6 desktop, 12 narrow < 900) -->
+                <Grid x:Name="GoalsGrid" ColumnSpacing="12" RowSpacing="12" SizeChanged="OnGoalsGridSizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                </Grid>
+
+                <!-- Empty Goals State -->
+                <Border x:Name="GoalsEmptyCard" Visibility="Collapsed" Style="{StaticResource BentoModuleBorder}" Padding="28,28">
+                    <StackPanel HorizontalAlignment="Center" Spacing="8" MaxWidth="440">
+                        <TextBlock Text="🎯" FontSize="32" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="GoalsEmptyTitle" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="GoalsEmptyBody" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,8,0,0">
+                            <Button x:Name="EmptyNewGoalBtn" Style="{StaticResource PrimaryCtaStyle}"
+                                    Padding="16,8" MinHeight="34" FontSize="12.5" Click="OnNewGoalClick" />
+                            <Button x:Name="EmptyBrowseProtocolsBtn" Style="{StaticResource MonochromePillButton}"
+                                    MinHeight="34" Padding="14,6" Click="OnTabProtocolsClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Sub-Tab 2: Embedded Habits Matrix Frame -->
+        <Frame x:Name="HabitsSubFrame" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,0" />
+
+        <!-- Sub-Tab 3: Protocol Marketplace (12 Curated Packs) -->
+        <ScrollViewer x:Name="ProtocolsView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="1220" Spacing="12" Padding="0,0,0,24">
+                <Grid ColumnSpacing="12" RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="ProtocolsSubtitle" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <controls:WrapPanel x:Name="ProtocolFilterPills" Grid.Row="1" HorizontalSpacing="6" VerticalSpacing="6" VerticalAlignment="Center">
+                        <Button x:Name="ProtoFilterAll" Content="All" Tag="All" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                        <Button x:Name="ProtoFilterFree" Content="Free" Tag="Free" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                        <Button x:Name="ProtoFilterPro" Content="PRO" Tag="PRO" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                        <Button x:Name="ProtoFilterFitness" Content="Fitness" Tag="Fitness" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                        <Button x:Name="ProtoFilterDeepWork" Content="Deep Work" Tag="Deep Work" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                        <Button x:Name="ProtoFilterMindfulness" Content="Mindfulness" Tag="Mindfulness" Padding="10,4" MinWidth="0" MinHeight="28"
+                                CornerRadius="999" BorderThickness="1" FontSize="11.5" FontWeight="SemiBold" Click="OnProtocolFilterClick" />
+                    </controls:WrapPanel>
+                </Grid>
+
+                <!-- Entitlement & Apply Outcome Feedback Banner -->
+                <Border x:Name="ProtocolFeedbackBanner" Style="{StaticResource BentoModuleBorder}" Padding="14,10" Visibility="Collapsed">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <FontIcon x:Name="ProtocolFeedbackIcon" Glyph="&#xE946;" FontSize="14" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ProtocolFeedbackText" Grid.Column="1" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <Button x:Name="ProtocolFeedbackActionBtn" Grid.Column="2" Style="{StaticResource MonochromePillButton}"
+                                MinHeight="28" Padding="10,4" Visibility="Collapsed" Click="OnProtocolFeedbackActionClick" />
+                        <Button x:Name="ProtocolFeedbackCloseBtn" Grid.Column="3" Content="✕" Style="{StaticResource MonochromePillButton}"
+                                MinHeight="28" MinWidth="28" Padding="6,2" Click="OnProtocolFeedbackCloseClick" />
+                    </Grid>
+                </Border>
+
+                <!-- Responsive Protocol Cards: 3 (>=1120) / 2 (780-1119) / 1 (<780) -->
+                <Grid x:Name="ProtocolsGrid" ColumnSpacing="12" RowSpacing="12" SizeChanged="OnProtocolsGridSizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

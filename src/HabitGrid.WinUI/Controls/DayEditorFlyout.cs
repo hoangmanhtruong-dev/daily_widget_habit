@@ -19,8 +19,43 @@ public static class DayEditorFlyout
             return;
         }
 
-        var existing = await vm.GetDayAsync(day);
-        var isBoolean = habit.Kind == HabitKind.Boolean;
+        await ShowCoreAsync(
+            anchor,
+            habit.Kind,
+            day,
+            () => vm.GetDayAsync(day),
+            (value, skipped, note, mood) => vm.SaveDayAsync(day, value, skipped, note, mood),
+            () => vm.ErrorMessage,
+            onSaved);
+    }
+
+    /// <summary>Mở flyout ghi chú / sửa chi tiết ngày trực tiếp từ thẻ trên trang Hôm nay.</summary>
+    public static Task ShowForTodayAsync(
+        FrameworkElement anchor,
+        HabitTodayItem item,
+        DateOnly day,
+        TodayViewModel vm,
+        Action onSaved) =>
+        ShowCoreAsync(
+            anchor,
+            item.Kind,
+            day,
+            () => vm.GetDayLogAsync(item.Id, day),
+            (value, skipped, note, mood) => vm.SaveDayDetailsAsync(item, value, skipped, note, mood),
+            () => vm.ErrorMessage,
+            onSaved);
+
+    private static async Task ShowCoreAsync(
+        FrameworkElement anchor,
+        HabitKind kind,
+        DateOnly day,
+        Func<Task<DayLog?>> getDay,
+        Func<int, bool, string?, int?, Task<bool>> saveDay,
+        Func<string?> getError,
+        Action onSaved)
+    {
+        var existing = await getDay();
+        var isBoolean = kind == HabitKind.Boolean;
 
         var title = new TextBlock { Text = Ui.LongDate(day), Style = (Style)Application.Current.Resources["CardTitleTextStyle"] };
 
@@ -86,16 +121,16 @@ public static class DayEditorFlyout
         cancel.Click += (_, _) => flyout.Hide();
         save.Click += async (_, _) =>
         {
-            var value = isBoolean ? (done.IsOn ? 1 : 0) : (int)Math.Max(0, double.IsNaN(number.Value) ? 0 : number.Value);
+            var value = isBoolean ? (done.IsOn ? 1 : 0) : (int)Math.Clamp(double.IsNaN(number.Value) ? 0 : number.Value, 0, 100000);
 
-            if (await vm.SaveDayAsync(day, value, skip.IsChecked == true, note.Text, mood))
+            if (await saveDay(value, skip.IsChecked == true, note.Text, mood))
             {
                 flyout.Hide();
                 onSaved();
             }
             else
             {
-                var text = vm.ErrorMessage is { } key ? Ui.T(key) : string.Empty;
+                var text = getError() is { } key ? Ui.T(key) : string.Empty;
                 error.Text = text.Length == 0 || text.StartsWith('[') ? Ui.T("error.generic") : text;
                 error.Visibility = Visibility.Visible;
             }

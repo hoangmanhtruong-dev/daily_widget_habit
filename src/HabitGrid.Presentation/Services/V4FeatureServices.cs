@@ -14,32 +14,56 @@ public enum RewardResult
 
 public sealed class RewardService
 {
+    public const string CoinsSignPurpose = "coins";
+
     private readonly IRewardRepository _rewards;
     private readonly ISettingsStore _settings;
     private readonly IEntitlements _entitlements;
+    private readonly IIntegritySigner? _signer;
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public RewardService(IRewardRepository rewards, ISettingsStore settings, IEntitlements entitlements)
+    public RewardService(
+        IRewardRepository rewards,
+        ISettingsStore settings,
+        IEntitlements entitlements,
+        IIntegritySigner? signer = null)
     {
         _rewards = rewards ?? throw new ArgumentNullException(nameof(rewards));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _entitlements = entitlements ?? throw new ArgumentNullException(nameof(entitlements));
+        _signer = signer;
     }
 
     public event EventHandler? Changed;
 
     public async Task<int> GetBalanceAsync(CancellationToken ct = default)
     {
-        var raw = await _settings.GetAsync(SettingKeys.CoinsBalance, ct);
-        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var coins)
-            ? Math.Max(0, coins)
-            : 0;
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await GetBalanceCoreAsync(ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<int> AddCoinsAsync(int delta, CancellationToken ct = default)
     {
-        var current = await GetBalanceAsync(ct);
-        var next = RewardWallet.ApplyDelta(current, delta);
-        await _settings.SetAsync(SettingKeys.CoinsBalance, next.ToString(CultureInfo.InvariantCulture), ct);
+        int next;
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var current = await GetBalanceCoreAsync(ct);
+            next = RewardWallet.ApplyDelta(current, delta);
+            await SetBalanceCoreAsync(next, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
         Changed?.Invoke(this, EventArgs.Empty);
         return next;
     }
@@ -99,19 +123,61 @@ public sealed class RewardService
             return (RewardResult.NotFound, await GetBalanceAsync(ct));
         }
 
-        var balance = await GetBalanceAsync(ct);
-        if (!RewardWallet.CanRedeem(balance, reward.CostCoins))
+        int next;
+        await _gate.WaitAsync(ct);
+        try
         {
-            return (RewardResult.InsufficientCoins, balance);
+            var balance = await GetBalanceCoreAsync(ct);
+            if (!RewardWallet.CanRedeem(balance, reward.CostCoins))
+            {
+                return (RewardResult.InsufficientCoins, balance);
+            }
+
+            next = RewardWallet.Redeem(balance, reward.CostCoins);
+            await SetBalanceCoreAsync(next, ct);
+            await _rewards.RecordRedemptionAsync(
+                new RewardRedemption(Guid.CreateVersion7(), reward.Id, reward.Title, reward.CostCoins, DateTime.UtcNow),
+                ct);
+        }
+        finally
+        {
+            _gate.Release();
         }
 
-        var next = RewardWallet.Redeem(balance, reward.CostCoins);
-        await _settings.SetAsync(SettingKeys.CoinsBalance, next.ToString(CultureInfo.InvariantCulture), ct);
-        await _rewards.RecordRedemptionAsync(
-            new RewardRedemption(Guid.CreateVersion7(), reward.Id, reward.Title, reward.CostCoins, DateTime.UtcNow),
-            ct);
         Changed?.Invoke(this, EventArgs.Empty);
         return (RewardResult.Ok, next);
+    }
+
+    private async Task<int> GetBalanceCoreAsync(CancellationToken ct)
+    {
+        var raw = await _settings.GetAsync(SettingKeys.CoinsBalance, ct);
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var coins))
+        {
+            return 0;
+        }
+
+        coins = Math.Max(0, coins);
+        if (_signer is not null && coins > 0)
+        {
+            var sig = await _settings.GetAsync(SettingKeys.CoinsSignature, ct);
+            if (!_signer.Verify(CoinsSignPurpose, raw!, sig))
+            {
+                return 0;
+            }
+        }
+
+        return coins;
+    }
+
+    private async Task SetBalanceCoreAsync(int balance, CancellationToken ct)
+    {
+        var text = Math.Max(0, balance).ToString(CultureInfo.InvariantCulture);
+        await _settings.SetAsync(SettingKeys.CoinsBalance, text, ct);
+        if (_signer is not null)
+        {
+            var sig = _signer.Sign(CoinsSignPurpose, text);
+            await _settings.SetAsync(SettingKeys.CoinsSignature, sig, ct);
+        }
     }
 }
 
@@ -243,17 +309,96 @@ public sealed class QuickTodoService
 
     public Task DeleteAsync(Guid id, CancellationToken ct = default) =>
         _todos.DeleteAsync(id, ct);
+
+    /// <summary>
+    /// Tự động dời các việc chưa hoàn thành có bật <see cref="QuickTodo.Rollover"/> từ các ngày trước sang <paramref name="today"/>.
+    /// Trả về số việc đã được dời sang hôm nay.
+    /// </summary>
+    public async Task<int> RolloverPastIncompleteAsync(DateOnly today, int lookbackDays = 14, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(lookbackDays, 1);
+
+        var todayTodos = await _todos.GetForDayAsync(today, ct);
+        var existingTitles = todayTodos
+            .Select(t => t.Title.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var moved = 0;
+        for (var offset = 1; offset <= lookbackDays; offset++)
+        {
+            var pastDay = today.AddDays(-offset);
+            var pastTodos = await _todos.GetForDayAsync(pastDay, ct);
+            foreach (var todo in pastTodos)
+            {
+                if (todo.IsDone || !todo.Rollover)
+                {
+                    continue;
+                }
+
+                if (existingTitles.Add(todo.Title.Trim()))
+                {
+                    var rolled = new QuickTodo(
+                        Guid.CreateVersion7(),
+                        todo.Title,
+                        today,
+                        IsDone: false,
+                        CreatedAt: todo.CreatedAt,
+                        CompletedAt: null,
+                        Rollover: true);
+                    await _todos.InsertAsync(rolled, ct);
+                    moved++;
+                }
+
+                await _todos.DeleteAsync(todo.Id, ct);
+            }
+        }
+
+        return moved;
+    }
 }
 
 public sealed class GentleRepairService
 {
     private readonly IHabitRepository _habits;
     private readonly IDayLogRepository _logs;
+    private readonly ISettingsStore? _settings;
+    private readonly RollingLogCache? _logCache;
 
-    public GentleRepairService(IHabitRepository habits, IDayLogRepository logs)
+    public GentleRepairService(
+        IHabitRepository habits,
+        IDayLogRepository logs,
+        ISettingsStore? settings = null,
+        RollingLogCache? logCache = null)
     {
         _habits = habits ?? throw new ArgumentNullException(nameof(habits));
         _logs = logs ?? throw new ArgumentNullException(nameof(logs));
+        _settings = settings;
+        _logCache = logCache;
+    }
+
+    public async Task<int> GetRepairTokensAsync(CancellationToken ct = default)
+    {
+        if (_settings is null)
+        {
+            return 0;
+        }
+
+        var raw = await _settings.GetAsync(SettingKeys.RepairTokens, ct);
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tokens)
+            ? Math.Max(0, tokens)
+            : 0;
+    }
+
+    public async Task<int> AddRepairTokensAsync(int delta, CancellationToken ct = default)
+    {
+        if (_settings is null)
+        {
+            return 0;
+        }
+
+        var next = Math.Max(0, await GetRepairTokensAsync(ct) + delta);
+        await _settings.SetAsync(SettingKeys.RepairTokens, next.ToString(CultureInfo.InvariantCulture), ct);
+        return next;
     }
 
     public async Task<DateOnly?> RepairLatestAsync(Guid habitId, DateOnly today, CancellationToken ct = default)
@@ -264,24 +409,89 @@ public sealed class GentleRepairService
             return null;
         }
 
-        var logs = await _logs.GetAllForHabitAsync(habitId, ct);
+        var logs = _logCache is not null
+            ? await _logCache.GetForHabitAsync(habitId, today, ct)
+            : await _logs.GetAllForHabitAsync(habitId, ct);
         var missedDay = GentleStreakRules.FindRepairableMissedDay(habit, logs, today);
         if (missedDay is null)
         {
             return null;
         }
 
+        return await WriteFrozenRepairAsync(habit, missedDay.Value, "Gentle repair", ct);
+    }
+
+    /// <summary>Sửa ngày lỡ gần nhất bằng 1 RepairToken (trừ token sau khi hàn gắn thành công).</summary>
+    public async Task<DateOnly?> RepairWithTokenAsync(Guid habitId, DateOnly today, CancellationToken ct = default)
+    {
+        var tokens = await GetRepairTokensAsync(ct);
+        if (tokens <= 0)
+        {
+            return null;
+        }
+
+        var habit = await _habits.GetByIdAsync(habitId, ct);
+        if (habit is null)
+        {
+            return null;
+        }
+
+        var logs = _logCache is not null
+            ? await _logCache.GetForHabitAsync(habitId, today, ct)
+            : await _logs.GetAllForHabitAsync(habitId, ct);
+
+        if (!GentleStreakRules.CanRepairWithToken(habit, logs, today, tokens))
+        {
+            return null;
+        }
+
+        var missedDay = GentleStreakRules.FindRepairableMissedDay(habit, logs, today);
+        if (missedDay is null)
+        {
+            return null;
+        }
+
+        var repaired = await WriteFrozenRepairAsync(habit, missedDay.Value, "Token repair", ct);
+        await AddRepairTokensAsync(-1, ct);
+        return repaired;
+    }
+
+    /// <summary>Hàn gắn tự động khi người dùng hoàn thành 2 ngày có lịch liên tiếp sau 1 ngày lỡ (bounce-back).</summary>
+    public async Task<DateOnly?> TryBounceBackRepairAsync(Guid habitId, DateOnly today, CancellationToken ct = default)
+    {
+        var habit = await _habits.GetByIdAsync(habitId, ct);
+        if (habit is null)
+        {
+            return null;
+        }
+
+        var logs = _logCache is not null
+            ? await _logCache.GetForHabitAsync(habitId, today, ct)
+            : await _logs.GetAllForHabitAsync(habitId, ct);
+
+        var missedDay = GentleStreakRules.FindBounceBackRepairableDay(habit, logs, today);
+        if (missedDay is null)
+        {
+            return null;
+        }
+
+        return await WriteFrozenRepairAsync(habit, missedDay.Value, "Bounce-back repair", ct);
+    }
+
+    private async Task<DateOnly> WriteFrozenRepairAsync(Habit habit, DateOnly missedDay, string note, CancellationToken ct)
+    {
         var repaired = new DayLog
         {
-            HabitId = habitId,
-            Day = missedDay.Value,
+            HabitId = habit.Id,
+            Day = missedDay,
             Value = habit.EffectiveTarget,
             Status = DayStatus.Frozen,
-            Note = "Gentle repair",
+            Note = note,
             CheckedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };
         await _logs.UpsertAsync(repaired, ct);
+        _logCache?.UpsertLocal(repaired);
         return missedDay;
     }
 }

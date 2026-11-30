@@ -4,16 +4,17 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 
 namespace HabitGrid.WinUI.Controls;
 
 /// <summary>
-/// Dải routine trên trang Hôm nay (F1): mỗi routine một thẻ gồm tiến độ, các bước (bấm để check) và nút "Xong cả routine".
-/// Thẻ thói quen ở bên dưới vẫn giữ nguyên; routine là lối tắt để làm theo chuỗi.
+/// Zero-Box Routine Strip: flat hairline-separated routine section designed to fit cleanly inside the 296px right rail
+/// (and HabitsPage), using 100% monochrome Fluent FontIcon glyphs and non-clipping stacked action buttons.
 /// </summary>
 public sealed class RoutineStrip : UserControl
 {
-    private readonly StackPanel _panel = new() { Spacing = 12 };
+    private readonly StackPanel _panel = new() { Spacing = 0 };
 
     public RoutineStrip()
     {
@@ -43,40 +44,67 @@ public sealed class RoutineStrip : UserControl
     private UIElement BuildCard(RoutineProgress progress, DateOnly day)
     {
         var routine = progress.Routine;
+        var accentBrush = (Brush)Application.Current.Resources["AccentBrandBrush"];
+        var accentTint = (Brush)Application.Current.Resources["AccentTintBrush"];
+
+        // Header: monochrome Fluent icon badge + routine name & progress (never crowded by buttons)
         var head = new Grid { ColumnSpacing = 10 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition());
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new TextBlock { Text = Ui.IconText(routine.Icon.Value), FontSize = 24, VerticalAlignment = VerticalAlignment.Center });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(new TextBlock { Text = routine.Name, Style = (Style)Application.Current.Resources["CardTitleTextStyle"], TextTrimming = TextTrimming.CharacterEllipsis });
+        var iconBadge = new Border
+        {
+            Width = 28,
+            Height = 28,
+            CornerRadius = new CornerRadius(14),
+            Background = accentTint,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = HabitCard.ResolveVectorGlyph(routine.Icon.Value, routine.Name),
+                FontSize = 13,
+                Foreground = accentBrush
+            }
+        };
+        head.Children.Add(iconBadge);
+
+        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        titles.Children.Add(new TextBlock
+        {
+            Text = routine.Name,
+            Style = (Style)Application.Current.Resources["CardTitleTextStyle"],
+            FontSize = 13.5,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
         titles.Children.Add(new TextBlock
         {
             Text = progress.IsComplete ? Ui.T("routine.complete") : Ui.Loc.Format("routine.progress", progress.Done, progress.Total),
-            Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"]
+            Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"],
+            FontSize = 11.5
         });
         Grid.SetColumn(titles, 1);
         head.Children.Add(titles);
 
-        var all = new Button
+        // Clean 2-column action row (fits 296px rail cleanly with zero clipping!)
+        var run = new Button
         {
-            Content = progress.IsComplete ? "✓" : Ui.T("routine.completeAll"),
-            Style = (Style)Application.Current.Resources[progress.IsComplete ? "GhostButtonStyle" : "GradientButtonStyle"],
-            IsEnabled = !progress.IsComplete
+            Style = (Style)Application.Current.Resources["MacSecondaryButtonStyle"],
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 6, 8, 6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsEnabled = !progress.IsComplete,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE916", FontSize = 11 },
+                    new TextBlock { Text = Ui.T("routine.run.title"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
         };
-        AutomationProperties.SetName(all, $"{Ui.T("routine.completeAll")}: {routine.Name}");
-        all.Click += async (_, _) =>
-        {
-            await App.Host.Get<RoutineService>().CompleteAllAsync(routine.Id, day);
-            Changed?.Invoke(this, EventArgs.Empty);
-        };
-        Grid.SetColumn(all, 3);
-        head.Children.Add(all);
-
-        // P4: chạy routine hẹn giờ từng bước. Free bấm vào thì mở paywall.
-        var run = new Button { Content = "⏱ " + Ui.T("routine.run.title"), Style = (Style)Application.Current.Resources["GhostButtonStyle"], IsEnabled = !progress.IsComplete };
         AutomationProperties.SetName(run, $"{Ui.T("routine.run.title")}: {routine.Name}");
         run.Click += async (_, _) =>
         {
@@ -85,46 +113,112 @@ public sealed class RoutineStrip : UserControl
                 Changed?.Invoke(this, EventArgs.Empty);
             }
         };
-        Grid.SetColumn(run, 2);
-        head.Children.Add(run);
 
-        var track = new Grid { Height = 8, CornerRadius = new CornerRadius(4), Background = (Brush)Application.Current.Resources["HeatEmptyBrush"] };
-        var fill = new Border { CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Background = (Brush)Application.Current.Resources["AccentGradientBrush"] };
+        var all = new Button
+        {
+            Content = progress.IsComplete ? "Done" : Ui.T("routine.completeAll"),
+            Style = (Style)Application.Current.Resources[progress.IsComplete ? "MacSecondaryButtonStyle" : "MacPrimaryButtonStyle"],
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 6, 8, 6),
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsEnabled = !progress.IsComplete
+        };
+        AutomationProperties.SetName(all, $"{Ui.T("routine.completeAll")}: {routine.Name}");
+        all.Click += async (_, _) =>
+        {
+            await App.Host.Get<RoutineService>().CompleteAllAsync(routine.Id, day);
+            Changed?.Invoke(this, EventArgs.Empty);
+        };
+
+        var actions = new Grid { ColumnSpacing = 8 };
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actions.Children.Add(run);
+        Grid.SetColumn(all, 1);
+        actions.Children.Add(all);
+
+        var track = new Grid { Height = 5, CornerRadius = new CornerRadius(2.5), Background = (Brush)Application.Current.Resources["HeatEmptyBrush"] };
+        var fill = new Border { CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Background = accentBrush };
         track.Children.Add(fill);
         track.SizeChanged += (_, e) => fill.Width = e.NewSize.Width * progress.Fraction;
 
-        var steps = new ItemsRepeater
+        var steps = new StackPanel { Spacing = 6 };
+        foreach (var step in progress.Steps)
         {
-            Layout = new UniformGridLayout { MinItemWidth = 170, MinColumnSpacing = 8, MinRowSpacing = 8, ItemsStretch = UniformGridLayoutItemsStretch.Fill }
-        };
-        steps.ItemsSource = progress.Steps.Select(step => BuildStep(step, day)).ToList();
+            steps.Children.Add(BuildStep(step, day));
+        }
 
         var stack = new StackPanel { Spacing = 10 };
         stack.Children.Add(head);
         stack.Children.Add(track);
         stack.Children.Add(steps);
-        return new Border { Style = (Style)Application.Current.Resources["CardBorder"], Child = stack };
+        stack.Children.Add(actions);
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = (Brush)Application.Current.Resources["BorderSubtleBrush"],
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(0, 16, 0, 16),
+            Child = stack
+        };
     }
 
     private UIElement BuildStep(RoutineStep step, DateOnly day)
     {
-        var stops = HabitGradient.From(step.ColorHue);
-        var text = new TextBlock
+        var habitColor = HabitCard.ResolveHabitColor(step.ColorHue);
+        var habitBrush = new SolidColorBrush(habitColor);
+        var textPrimary = (Brush)Application.Current.Resources["TextPrimaryBrush"];
+        var textMuted = (Brush)Application.Current.Resources["TextMutedBrush"];
+        var borderSubtle = (Brush)Application.Current.Resources["BorderSubtleBrush"];
+
+        var check = new FontIcon
         {
-            Text = $"{(step.IsDone ? "✓" : "○")}  {Ui.IconText(step.Icon)} {step.Name}",
+            Glyph = step.IsDone ? "\uE73E" : "\uEA3A",
+            FontSize = 11,
+            Foreground = step.IsDone ? habitBrush : textMuted,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var icon = new FontIcon
+        {
+            Glyph = HabitCard.ResolveVectorGlyph(step.Icon, step.Name),
+            FontSize = 11,
+            Foreground = habitBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var label = new TextBlock
+        {
+            Text = step.Name,
+            FontSize = 12.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = step.IsDone ? (Brush)Application.Current.Resources["OnGradientBrush"] : (Brush)Application.Current.Resources["TextPrimaryBrush"]
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = step.IsDone ? textMuted : textPrimary
+        };
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { check, icon, label }
         };
 
         var button = new Button
         {
-            Content = text,
+            Content = row,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(14),
-            Background = step.IsDone ? Ui.GradientBrush(stops) : (Brush)Application.Current.Resources["CardIdleBrush"],
-            BorderBrush = Ui.GradientBrush(stops, 0.6),
+            Padding = new Thickness(10, 7, 10, 7),
+            CornerRadius = new CornerRadius(8),
+            Background = step.IsDone
+                ? new SolidColorBrush(Color.FromArgb(24, habitColor.R, habitColor.G, habitColor.B))
+                : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = step.IsDone
+                ? new SolidColorBrush(Color.FromArgb(90, habitColor.R, habitColor.G, habitColor.B))
+                : borderSubtle,
             BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(button, $"{step.Name}, {Ui.T(step.IsDone ? "today.state.done" : "routine.pending")}");

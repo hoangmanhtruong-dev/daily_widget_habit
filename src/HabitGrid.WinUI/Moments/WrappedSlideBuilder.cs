@@ -55,7 +55,7 @@ public static class WrappedSlideBuilder
                     stack.Children.Add(Text(Ui.T("wrapped.total.lead"), 18, 0.9));
                     stack.Children.Add(Text(data.TotalCheckIns.ToString(Ui.CurrentCulture), 96, 1, display: true));
                     stack.Children.Add(Text(Ui.T("wrapped.total.unit"), 22, 1, display: true));
-                    stack.Children.Add(Text(Ui.Loc.Format("wrapped.total.days", data.ActiveDays), 15, 0.9));
+                    stack.Children.Add(Text(Ui.Loc.Plural(data.ActiveDays, "wrapped.total.day", "wrapped.total.days"), 15, 0.9));
 
                     if (data.CheckInsDelta is { } delta and not 0)
                     {
@@ -74,7 +74,7 @@ public static class WrappedSlideBuilder
                 case WrappedSlideKind.Streak when data.LongestStreak is { } streak:
                     stack.Children.Add(Text(Ui.T("wrapped.streak.lead"), 18, 0.9));
                     stack.Children.Add(Text("🔥", 80, 1));
-                    stack.Children.Add(Text(Ui.Loc.Format("wrapped.streak.days", streak.Count), 44, 1, display: true));
+                    stack.Children.Add(Text(Ui.Loc.Plural(streak.Count, "wrapped.streak.day", "wrapped.streak.days"), 44, 1, display: true));
                     stack.Children.Add(Text($"{Ui.IconText(streak.Icon)} {streak.Name}", 18, 0.9));
                     break;
 

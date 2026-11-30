@@ -18,8 +18,8 @@ public sealed class MomentWidgetWindow : Window
 {
     private readonly Image _image = new() { Stretch = Stretch.UniformToFill };
     private readonly TextBlock _placeholder = new() { FontSize = 40, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Text = "📷" };
-    private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _subtitle = new() { FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)) };
+    private readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = WidgetStyle.Brush(WidgetStyle.TextPrimaryDark), TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _subtitle = new() { FontSize = 11, Foreground = WidgetStyle.Brush(WidgetStyle.TextSecondaryDark) };
     private Moment? _latest;
     private Moment? _monthAgo;
     private IReadOnlyDictionary<Guid, string> _names = new Dictionary<Guid, string>();
@@ -38,7 +38,7 @@ public sealed class MomentWidgetWindow : Window
         Title = "HabitGrid Moments";
 
         var photo = new Grid { ClipToBounds = true };
-        photo.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromRgb(139, 92, 246), Color.FromRgb(236, 72, 153), 45) });
+        photo.Children.Add(new Border { Background = new LinearGradientBrush(WidgetStyle.OpaqueSurfaceDarkTop, WidgetStyle.OpaqueCardDark, 45) });
         photo.Children.Add(_placeholder);
         photo.Children.Add(_image);
 
@@ -49,8 +49,8 @@ public sealed class MomentWidgetWindow : Window
         var shade = new Border
         {
             VerticalAlignment = VerticalAlignment.Bottom,
-            Height = 70,
-            Background = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Color.FromArgb(170, 0, 0, 0), 90)
+            Height = 72,
+            Background = new LinearGradientBrush(Color.FromArgb(0, 0x0F, 0x17, 0x2A), Color.FromArgb(0xD2, 0x0F, 0x17, 0x2A), 90)
         };
 
         var root = new Grid();
@@ -61,10 +61,10 @@ public sealed class MomentWidgetWindow : Window
         Content = new Border
         {
             CornerRadius = new CornerRadius(22),
-            BorderThickness = new Thickness(3),
-            BorderBrush = Brushes.White,
-            Background = Brushes.Black,
-            Child = new Border { CornerRadius = new CornerRadius(19), ClipToBounds = true, Child = root }
+            BorderThickness = new Thickness(2),
+            BorderBrush = WidgetStyle.SurfaceRimBrush(dark: true),
+            Background = WidgetStyle.Brush(WidgetStyle.OpaqueSurfaceDarkTop),
+            Child = new Border { CornerRadius = new CornerRadius(20), ClipToBounds = true, Child = root }
         };
 
         Cursor = Cursors.Hand;

@@ -3,15 +3,24 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.Goals;
+using HabitGrid.Core.Domain.Planner;
+using HabitGrid.Core.Services;
 using HabitGrid.Data;
 using HabitGrid.Data.V3;
+using HabitGrid.Platform.Integrations;
+using HabitGrid.Platform.Mcp;
+using HabitGrid.Platform.Security;
+using HabitGrid.Platform.Webhook;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.ViewModels;
+using HabitGrid.WinUI.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
-using DayProvider = HabitGrid.Core.Services.DayProvider;
 using IDayProvider = HabitGrid.Core.Services.IDayProvider;
+using IStreakCalculator = HabitGrid.Core.Domain.IStreakCalculator;
+using StreakCalculator = HabitGrid.Core.Domain.StreakCalculator;
 
 namespace HabitGrid.WinUI;
 
@@ -159,6 +168,10 @@ public sealed class AppHost : IDisposable
             ? Math.Clamp(hour, 0, 5)
             : 0;
 
+        var integrityStore = new DpapiIntegrityStore(AppPaths.DataDir);
+        var integritySigner = new DpapiIntegrityAdapter(integrityStore);
+        var dynamicDayProvider = new DynamicDayProvider(dayStartHour);
+
         var services = new ServiceCollection();
         services.AddSingleton<IAppLogger>(logger);
         services.AddSingleton(database);
@@ -166,16 +179,27 @@ public sealed class AppHost : IDisposable
         services.AddSingleton<IDataChangeBus>(bus);
         services.AddSingleton<ILocalizer>(localizer);
         services.AddSingleton<IUiDispatcher>(new WinUiDispatcher(dispatcherQueue));
+        services.AddSingleton(integrityStore);
+        services.AddSingleton<IIntegritySigner>(integritySigner);
+        services.AddSingleton<IDynamicDayProvider>(dynamicDayProvider);
+        services.AddSingleton<IDayProvider>(dynamicDayProvider);
         services.AddSingleton<IHabitRepository>(_ => new HabitRepository(database, clock, bus));
         services.AddSingleton<IDayLogRepository>(_ => new DayLogRepository(database, clock, bus));
+        services.AddSingleton<RollingLogCache>(sp => new RollingLogCache(
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<IDataChangeBus>()));
         services.AddSingleton<IRoutineRepository>(_ => new RoutineRepository(database, clock, bus));
         services.AddSingleton<IHabitAreaRepository>(_ => new HabitAreaRepository(database, clock, bus));
         services.AddSingleton<IQuickTodoRepository>(_ => new QuickTodoRepository(database, clock, bus));
         services.AddSingleton<IRewardRepository>(_ => new RewardRepository(database, clock, bus));
+        services.AddSingleton<IGoalRepository>(_ => new SqliteGoalRepository(database, clock, bus));
+        services.AddSingleton<ITimeBlockRepository>(_ => new SqliteTimeBlockRepository(database, clock, bus));
+        services.AddSingleton<IDailyRitualRepository>(_ => new SqliteDailyRitualRepository(database, clock, bus));
         services.AddSingleton<RewardService>(sp => new RewardService(
             sp.GetRequiredService<IRewardRepository>(),
             sp.GetRequiredService<ISettingsStore>(),
-            sp.GetRequiredService<IEntitlements>()));
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetRequiredService<IIntegritySigner>()));
         services.AddSingleton<GoalOfTheDayService>(sp => new GoalOfTheDayService(
             sp.GetRequiredService<ISettingsStore>()));
         services.AddSingleton<AreaService>(sp => new AreaService(
@@ -187,6 +211,12 @@ public sealed class AppHost : IDisposable
         services.AddSingleton<GentleRepairService>(sp => new GentleRepairService(
             sp.GetRequiredService<IHabitRepository>(),
             sp.GetRequiredService<IDayLogRepository>()));
+        services.AddSingleton<PrivacyLockService>(sp => new PrivacyLockService(
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IIntegritySigner>(),
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetService<IAppLogger>()));
+        services.AddSingleton<SnapshotBackupService>(_ => new SnapshotBackupService(database, clock, bus));
         services.AddSingleton<VacationService>(sp => new VacationService(
             sp.GetRequiredService<IHabitRepository>(),
             sp.GetRequiredService<IDayLogRepository>(),
@@ -233,11 +263,11 @@ public sealed class AppHost : IDisposable
         services.AddSingleton<BackupManager>(sp =>
         {
             var manager = new BackupManager(
-                new SnapshotBackupService(database, clock, bus),
+                sp.GetRequiredService<SnapshotBackupService>(),
                 Path.Combine(AppPaths.DataDir, "backups"));
 
-            // P3 (Plus): nhân bản sang thư mục cloud người dùng chọn. Đọc lại mỗi lần nên bật/tắt/đổi thư mục có hiệu lực ngay;
-            // hết Plus thì ngừng nhân bản (file đã chép vẫn ở đó, không xóa gì).
+            // P3 (Pro): nhân bản sang thư mục cloud người dùng chọn. Đọc lại mỗi lần nên bật/tắt/đổi thư mục có hiệu lực ngay;
+            // hết Pro thì ngừng nhân bản (file đã chép vẫn ở đó, không xóa gì).
             var live = sp.GetRequiredService<IEntitlements>();
             var store = sp.GetRequiredService<ISettingsStore>();
             manager.MirrorTarget = async () => live.IsPlus ? await store.GetAsync(BackupMirrorKey) : null;
@@ -248,6 +278,12 @@ public sealed class AppHost : IDisposable
         services.AddSingleton<IFocusRepository>(_ => new FocusRepository(database, clock, bus));
         services.AddSingleton<ISettingsStore>(settings);
         services.AddSingleton(new ThemeService(settings));
+        services.AddSingleton<AudioFeedbackService>(sp => new AudioFeedbackService(
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetService<IAppLogger>()));
+        services.AddSingleton<IAudioFeedbackService>(sp => sp.GetRequiredService<AudioFeedbackService>());
+        services.AddSingleton<HabitGrid.Core.Domain.IScheduleCalculator, HabitGrid.Core.Domain.ScheduleCalculator>();
+        services.AddSingleton<HabitGrid.WinUI.Services.InAppReminderService>();
         services.AddSingleton<IEntitlements>(entitlements);
         services.AddSingleton(entitlements);
         services.AddSingleton<HabitGrid.Core.Domain.Monetization.IPlusStore>(_ => CreatePlusStore());
@@ -257,8 +293,8 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<ILicenseCache>(),
             entitlements,
             sp.GetRequiredService<ISettingsStore>(),
-            sp.GetRequiredService<IHabitRepository>()));
-        services.AddSingleton<IDayProvider>(_ => new DayProvider(TimeSpan.FromHours(dayStartHour)));
+            sp.GetRequiredService<IHabitRepository>(),
+            signer: sp.GetRequiredService<IIntegritySigner>()));
         services.AddSingleton<IStreakCalculator>(new StreakCalculator());
         services.AddSingleton<IStatsCalculator>(new StatsCalculator());
         services.AddSingleton<GamificationService>(sp => new GamificationService(
@@ -269,7 +305,24 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<ISettingsStore>(),
             sp.GetRequiredService<IDayProvider>(),
             sp.GetRequiredService<IEntitlements>(),
-            sp.GetRequiredService<IFocusRepository>()));
+            sp.GetRequiredService<IFocusRepository>(),
+            sp.GetRequiredService<RollingLogCache>()));
+        services.AddSingleton<CheckInOrchestrator>(sp =>
+        {
+            var orch = new CheckInOrchestrator(
+                sp.GetRequiredService<IHabitRepository>(),
+                sp.GetRequiredService<IDayLogRepository>(),
+                sp.GetRequiredService<IDayProvider>(),
+                sp.GetRequiredService<ISettingsStore>(),
+                sp.GetRequiredService<RewardService>(),
+                sp.GetRequiredService<GoalOfTheDayService>(),
+                sp.GetRequiredService<GamificationService>(),
+                sp.GetRequiredService<GentleRepairService>(),
+                sp.GetRequiredService<RollingLogCache>(),
+                sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>());
+            orch.CheckInCompleted += (_, _) => _ = HostLink.NotifyDataChangedAsync();
+            return orch;
+        });
         services.AddSingleton(_ => new MomentStore(Path.Combine(AppPaths.DataDir, "moments")));
         services.AddSingleton<MomentService>(sp => new MomentService(
             sp.GetRequiredService<MomentStore>(),
@@ -308,7 +361,11 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<IDayLogRepository>(),
             sp.GetRequiredService<IDayProvider>(),
             sp.GetRequiredService<IEntitlements>(),
-            sp.GetRequiredService<ISettingsStore>()));
+            sp.GetRequiredService<ISettingsStore>())
+        {
+            LogCache = sp.GetRequiredService<RollingLogCache>(),
+            Focus = sp.GetRequiredService<IFocusRepository>()
+        });
         services.AddTransient<BuddyViewModel>(sp => new BuddyViewModel(
             sp.GetRequiredService<GamificationService>(),
             sp.GetRequiredService<IProfileRepository>(),
@@ -333,13 +390,21 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<IDayLogRepository>(),
             sp.GetRequiredService<IDayProvider>(),
             sp.GetRequiredService<IStreakCalculator>(),
-            null,
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>(),
             sp.GetRequiredService<IDataChangeBus>(),
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<IAppLogger>(),
             sp.GetRequiredService<IProfileRepository>())
         {
-            Settings = sp.GetRequiredService<ISettingsStore>()
+            Settings = sp.GetRequiredService<ISettingsStore>(),
+            GoalOfDay = sp.GetRequiredService<GoalOfTheDayService>(),
+            Creation = sp.GetRequiredService<HabitCreationService>(),
+            Orchestrator = sp.GetRequiredService<CheckInOrchestrator>(),
+            LogCache = sp.GetRequiredService<RollingLogCache>(),
+            QuickTodos = sp.GetRequiredService<QuickTodoService>(),
+            GentleRepair = sp.GetRequiredService<GentleRepairService>(),
+            Rewards = sp.GetRequiredService<RewardService>(),
+            Focus = sp.GetRequiredService<IFocusRepository>()
         });
         services.AddSingleton<HabitsViewModel>(sp => new HabitsViewModel(
             sp.GetRequiredService<IHabitRepository>(),
@@ -348,7 +413,14 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<IStreakCalculator>(),
             sp.GetRequiredService<IStatsCalculator>(),
             sp.GetRequiredService<IUiDispatcher>(),
-            sp.GetRequiredService<IAppLogger>()));
+            sp.GetRequiredService<IAppLogger>())
+        {
+            Entitlements = sp.GetRequiredService<IEntitlements>(),
+            Settings = sp.GetRequiredService<ISettingsStore>(),
+            AreasService = sp.GetRequiredService<AreaService>(),
+            Creation = sp.GetRequiredService<HabitCreationService>(),
+            LogCache = sp.GetRequiredService<RollingLogCache>()
+        });
         services.AddTransient<HabitDetailViewModel>(sp => new HabitDetailViewModel(
             sp.GetRequiredService<IHabitRepository>(),
             sp.GetRequiredService<IDayLogRepository>(),
@@ -357,6 +429,69 @@ public sealed class AppHost : IDisposable
             sp.GetRequiredService<IStatsCalculator>(),
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<IAppLogger>()));
+        services.AddTransient<GoalsViewModel>(sp => new GoalsViewModel(
+            sp.GetRequiredService<IGoalRepository>(),
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<IDayProvider>(),
+            sp.GetRequiredService<ITimeBlockRepository>(),
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>()));
+        services.AddTransient<PlannerViewModel>(sp => new PlannerViewModel(
+            sp.GetRequiredService<ITimeBlockRepository>(),
+            sp.GetRequiredService<IDailyRitualRepository>(),
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayProvider>(),
+            sp.GetRequiredService<IQuickTodoRepository>(),
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>()));
+        services.AddSingleton<ObsidianExportService>(sp => new ObsidianExportService(
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<IFocusRepository>(),
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetRequiredService<IDayProvider>(),
+            sp.GetRequiredService<IGoalRepository>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.Journal.IJournalRepository>(),
+            sp.GetRequiredService<IDailyRitualRepository>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>()));
+        services.AddSingleton<ImportService>(sp => new ImportService(
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<IDayProvider>()));
+        services.AddSingleton<IMcpDataProvider>(sp => new HabitGridMcpDataProvider(
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<IGoalRepository>(),
+            sp.GetRequiredService<ITimeBlockRepository>(),
+            sp.GetRequiredService<IFocusRepository>(),
+            sp.GetRequiredService<IDayProvider>(),
+            sp.GetRequiredService<IStreakCalculator>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>(),
+            sp.GetRequiredService<RewardService>(),
+            sp.GetRequiredService<IEntitlements>()));
+        services.AddSingleton<LocalMcpServer>(sp => new LocalMcpServer(
+            sp.GetRequiredService<IMcpDataProvider>()));
+
+        // v6.0.0.3 Power-User & Dev Pack: DPAPI secret store, Daily Standup, External Issues, Local Webhook
+        services.AddSingleton<ISecretProtector, DpapiSecretProtector>();
+        services.AddSingleton<EncryptedSettingsSecretStore>(sp => new EncryptedSettingsSecretStore(
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<ISecretProtector>(),
+            sp.GetRequiredService<IIntegritySigner>()));
+        services.AddSingleton<DailyStandupService>(sp => new DailyStandupService(
+            sp.GetRequiredService<IHabitRepository>(),
+            sp.GetRequiredService<IDayLogRepository>(),
+            sp.GetRequiredService<ITimeBlockRepository>(),
+            sp.GetRequiredService<IFocusRepository>(),
+            sp.GetRequiredService<IDayProvider>(),
+            sp.GetRequiredService<IEntitlements>(),
+            sp.GetRequiredService<IQuickTodoRepository>(),
+            sp.GetRequiredService<IDailyRitualRepository>(),
+            sp.GetRequiredService<HabitGrid.Core.Domain.IScheduleCalculator>()));
+        services.AddSingleton<ExternalIssueClient>();
+        services.AddSingleton<IWebhookHabitBridge, WebhookHabitBridge>();
+        services.AddSingleton<LocalWebhookService>();
 
         return new AppHost(services.BuildServiceProvider(), importNote);
     }
@@ -369,13 +504,18 @@ public sealed class AppHost : IDisposable
     /// <summary>Store thật (chỉ chạy khi app có danh tính gói MSIX). Bản Debug có Store giả nếu đặt HABITGRID_FAKE_STORE=1.</summary>
     private static HabitGrid.Core.Domain.Monetization.IPlusStore CreatePlusStore()
     {
-#if DEBUG
+#if PRO_TEST_BUILD
+        return new Plus.ProTestUnlockedStore();
+#elif DEBUG
         if (Environment.GetEnvironmentVariable("HABITGRID_FAKE_STORE") == "1")
         {
             return new Plus.DebugFakePlusStore();
         }
-#endif
+
         return new Plus.WindowsPlusStore();
+#else
+        return new Plus.WindowsPlusStore();
+#endif
     }
 
     public void Dispose() => Services.Dispose();
@@ -384,7 +524,18 @@ public sealed class AppHost : IDisposable
 
     private static string ReadOrCreateDeviceId()
     {
-        // Thiết bị chưa có CSDL v3 thì tạo id mới; importer sẽ ghi lại id này vào sync_state.
+        // Ưu tiên đọc cache device-id nhẹ (<0.1ms) để không mở trùng SQLite connection lần 2 lúc khởi động.
+        var idFile = Path.Combine(AppPaths.DataDir, "device-id");
+        if (File.Exists(idFile))
+        {
+            var existing = File.ReadAllText(idFile).Trim();
+            if (existing.Length > 0)
+            {
+                return existing;
+            }
+        }
+
+        // Thiết bị nâng cấp từ bản cũ chưa có file device-id: đọc từ sync_state rồi lưu cache lại.
         if (File.Exists(AppPaths.Database))
         {
             try
@@ -400,22 +551,13 @@ public sealed class AppHost : IDisposable
                 command.CommandText = "SELECT value FROM sync_state WHERE key = 'device_id';";
                 if (command.ExecuteScalar() is string id && id.Length > 0)
                 {
+                    try { File.WriteAllText(idFile, id); } catch { }
                     return id;
                 }
             }
             catch (SqliteException)
             {
                 // CSDL chưa có sync_state: dùng id mới bên dưới.
-            }
-        }
-
-        var idFile = Path.Combine(AppPaths.DataDir, "device-id");
-        if (File.Exists(idFile))
-        {
-            var existing = File.ReadAllText(idFile).Trim();
-            if (existing.Length > 0)
-            {
-                return existing;
             }
         }
 

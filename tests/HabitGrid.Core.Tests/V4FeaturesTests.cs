@@ -34,10 +34,13 @@ public sealed class V4FeaturesTests
     }
 
     [Fact]
-    public void DualHabit_HasEffectiveTargetOne()
+    public void DualHabit_UsesTargetValue_WithDefaultOne()
     {
-        var habit = new Habit { Name = "Mood & snacks", Kind = HabitKind.Dual, Target = new HabitTarget(5) };
-        habit.EffectiveTarget.Should().Be(1);
+        var defaultDual = new Habit { Name = "Mood & snacks", Kind = HabitKind.Dual };
+        defaultDual.EffectiveTarget.Should().Be(1);
+
+        var customDual = new Habit { Name = "Mood & snacks", Kind = HabitKind.Dual, Target = new HabitTarget(5) };
+        customDual.EffectiveTarget.Should().Be(5);
     }
 
     [Fact]

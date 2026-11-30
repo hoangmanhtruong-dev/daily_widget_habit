@@ -167,6 +167,34 @@ public sealed class DebugFakePlusStore : IPlusStore
 }
 #endif
 
+#if PRO_TEST_BUILD
+/// <summary>
+/// Store kiểm thử nội bộ (CHỈ biên dịch khi truyền -p:DefineConstants=PRO_TEST_BUILD, KHÔNG bao giờ có trong bản Release nộp Store).
+/// Tự động kích hoạt HabitGrid Pro (Lifetime) để QA test thủ công toàn bộ tính năng Pro trên cả App chính lẫn WidgetHost.
+/// </summary>
+public sealed class ProTestUnlockedStore : IPlusStore
+{
+    public bool IsAvailable => true;
+
+    public Task<IReadOnlyList<PlusProduct>> GetProductsAsync(CancellationToken ct = default)
+    {
+        var isVi = string.Equals(Ui.Loc.Language, "vi", StringComparison.OrdinalIgnoreCase);
+        return Task.FromResult<IReadOnlyList<PlusProduct>>(
+        [
+            new(PlusPlan.Monthly, PlusProducts.Monthly, isVi ? "49.000 ₫ (QA)" : "$2.99 (QA)", false, false, 7),
+            new(PlusPlan.Yearly, PlusProducts.Yearly, isVi ? "199.000 ₫ (QA)" : "$19.99 (QA)", true, false, 30),
+            new(PlusPlan.Lifetime, PlusProducts.Lifetime, isVi ? "299.000 ₫ (QA)" : "$29.99 (QA)", false, false)
+        ]);
+    }
+
+    public Task<IReadOnlyList<OwnedAddOn>> GetOwnedAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<OwnedAddOn>>([new(PlusProducts.Lifetime, true, null)]);
+
+    public Task<PurchaseOutcome> PurchaseAsync(PlusPlan plan, IntPtr ownerWindow, CancellationToken ct = default) =>
+        Task.FromResult(PurchaseOutcome.AlreadyOwned);
+}
+#endif
+
 /// <summary>Cache giấy phép mã hóa DPAPI theo người dùng Windows (file khác máy/người dùng khác không giải mã được).</summary>
 public sealed class DpapiLicenseCache : ILicenseCache
 {

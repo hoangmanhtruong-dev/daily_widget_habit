@@ -10,6 +10,8 @@ public sealed record NavItem(string Key, string TitleKey, string Glyph);
 public static class PageKeys
 {
     public const string Today = "today";
+    public const string Planner = "planner";
+    public const string Goals = "goals";
     public const string Habits = "habits";
     public const string Insights = "insights";
     public const string Calendar = "calendar";
@@ -29,7 +31,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public ILocalizer Localizer { get; }
 
-    /// <summary>Các trang chính (Segoe Fluent Icons).</summary>
+    /// <summary>Các trang chính (Segoe Fluent Icons) — giữ nguyên thứ tự để tương thích ngược.</summary>
     public IReadOnlyList<NavItem> MainItems { get; } =
     [
         new(PageKeys.Today, "nav.today", "\uE80F"),
@@ -41,6 +43,16 @@ public sealed partial class ShellViewModel : ObservableObject
         new(PageKeys.Buddy, "nav.buddy", "")
     ];
 
+    /// <summary>5 Studio Hubs hợp nhất cho thanh Dock v6.0 (Today, Planner, Goals, Focus, Insights).</summary>
+    public IReadOnlyList<NavItem> DockItems { get; } =
+    [
+        new(PageKeys.Today, "nav.today", "\uE80F"),
+        new(PageKeys.Planner, "nav.planner", "\uE787"),
+        new(PageKeys.Goals, "nav.goals", "\uE734"),
+        new(PageKeys.Focus, "nav.focus", "\uE916"),
+        new(PageKeys.Insights, "nav.insights", "\uE9D9")
+    ];
+
     public NavItem SettingsItem { get; } = new(PageKeys.Settings, "nav.settings", "");
 
     public IEnumerable<NavItem> AllItems => MainItems.Append(SettingsItem);
@@ -50,7 +62,8 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public string TitleOf(string key)
     {
-        var item = AllItems.FirstOrDefault(i => i.Key == key);
+        var item = AllItems.FirstOrDefault(i => i.Key == key)
+                   ?? DockItems.FirstOrDefault(i => i.Key == key);
         return item is null ? string.Empty : Localizer[item.TitleKey];
     }
 }

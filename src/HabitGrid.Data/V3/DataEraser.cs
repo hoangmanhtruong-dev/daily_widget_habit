@@ -11,7 +11,8 @@ public static class DataEraser
     /// <summary>Danh sách bảng cố định trong mã (không bao giờ ghép từ dữ liệu bên ngoài). Thứ tự: bảng con trước bảng cha.</summary>
     private static readonly string[] Tables =
     [
-        "reward_redemptions", "custom_rewards", "quick_todos", "journal_entries", "day_logs", "reminders", "routines", "xp_events", "achievements", "widgets", "profile", "settings", "sync_outbox", "sync_state", "habits", "habit_areas"
+        "goal_milestones", "goals", "time_blocks", "daily_rituals",
+        "reward_redemptions", "custom_rewards", "quick_todos", "journal_entries", "day_logs", "reminders", "routines", "focus_sessions", "xp_events", "achievements", "widgets", "profile", "settings", "sync_outbox", "sync_state", "habits", "habit_areas"
     ];
 
     /// <summary>Số dòng đã xóa (tổng các bảng).</summary>

@@ -1,19 +1,27 @@
 ﻿# Chính sách quyền riêng tư — HabitGrid
 
-*Nhà phát triển: MTD Studio. Cập nhật lần cuối: 11/11/2026. Áp dụng cho HabitGrid 1.0 trở lên.*
+*Nhà phát triển: MTD Studio. Cập nhật lần cuối: 30/11/2026. Áp dụng cho HabitGrid 6.0 trở lên.*
 
-HabitGrid là ứng dụng theo dõi thói quen chạy trên máy tính Windows. Ứng dụng được thiết kế để dữ liệu của bạn ở lại trên máy của bạn.
+HabitGrid là ứng dụng theo dõi thói quen chạy trên máy tính Windows. Ứng dụng được thiết kế theo nguyên tắc **local-first**: dữ liệu thói quen, nhật ký và mục tiêu của bạn ở lại trên máy của bạn.
 
 ## 1. Dữ liệu ứng dụng lưu
 Những gì bạn nhập hoặc tạo trong ứng dụng được lưu **cục bộ trên máy của bạn**:
-- Tên thói quen, lịch, nhật ký check-in, ghi chú, nhật ký ngày, cảm xúc trong ngày, thử thách, routine.
+- Tên thói quen, lịch, nhật ký check-in, ghi chú, nhật ký ngày, cảm xúc trong ngày, mục tiêu (Goals), khung giờ (Time Blocks), thử thách, routine.
 - Cấp độ, XP, huy hiệu và các tùy chọn giao diện/ngôn ngữ.
-- Ảnh khoảnh khắc bạn chụp hoặc chọn (đã được mã hóa lại và bỏ siêu dữ liệu như vị trí GPS).
-- Vị trí và cấu hình của các widget trên màn hình nền (widget chạy cục bộ trên máy, không kết nối mạng).
+- Ảnh khoảnh khắc bạn chụp hoặc chọn (đã được thu nhỏ, nén lại và bỏ siêu dữ liệu như vị trí GPS).
+- Vị trí và cấu hình của các widget trên màn hình nền (Dynamic Island, Today List, Pinned Grids, thông báo góc màn hình chạy cục bộ qua Named Pipe IPC nội máy).
+- Các token tùy chọn (nếu bạn tự nhập để dùng AI Coach BYOK, GitHub PAT, Linear API key hoặc Local Webhook token) được mã hóa bảo vệ cục bộ qua **Windows DPAPI** theo tài khoản người dùng Windows hiện tại.
 - Các bản sao lưu và file báo lỗi do ứng dụng tạo ra.
 
-## 2. Dữ liệu ứng dụng gửi đi
-**HabitGrid không thu thập và không gửi dữ liệu cá nhân của bạn tới nhà phát triển hay bất kỳ bên thứ ba nào.** Ứng dụng không yêu cầu tài khoản, không có quảng cáo, không có phân tích hành vi (analytics) và không chứa bộ theo dõi hay SDK của bên thứ ba. Kết nối mạng duy nhất là tới Microsoft Store để kiểm tra giấy phép và xử lý mua hàng (mục 7). Ứng dụng chỉ thu thập những dữ liệu bạn tự nhập để chạy các tính năng bạn dùng, và chỉ vì mục đích đó.
+## 2. Dữ liệu ứng dụng gửi đi & Kết nối mạng tùy chọn
+**HabitGrid không vận hành máy chủ riêng, không thu thập và không bán hay gửi dữ liệu cá nhân của bạn tới nhà phát triển.** Ứng dụng không yêu cầu tài khoản, không có quảng cáo, không có phân tích hành vi (analytics) và không chứa SDK theo dõi của bên thứ ba.
+
+Kết nối mạng phát sinh trong 2 trường hợp:
+1. **Microsoft Store:** kiểm tra giấy phép và xử lý mua hàng HabitGrid Pro (mục 7).
+2. **Kết nối tự chọn do người dùng chủ động cấu hình (tắt mặc định):**
+   - Nếu bạn tự bật **AI Coach (BYOK)** và nhập API key / endpoint của nhà cung cấp AI (ví dụ OpenAI / Anthropic / endpoint tương thích hoặc Ollama nội bộ), nội dung prompt bạn gửi sẽ đi trực tiếp từ máy bạn tới endpoint bạn đã chọn theo chính sách quyền riêng tư của nhà cung cấp đó.
+   - Nếu bạn tự bật đồng bộ **GitHub / Linear**, ứng dụng chỉ gọi trực tiếp API GitHub / Linear bằng token bạn tự cung cấp để kéo đầu việc vào Planner.
+   - **Localhost Webhook (`127.0.0.1`) & Local AI MCP (`stdio`)** chỉ chạy nội bộ trên máy bạn, không mở ra Internet.
 
 ## 3. Camera
 Camera chỉ được dùng khi bạn bấm chụp ảnh khoảnh khắc. Ứng dụng không truy cập camera ở chế độ nền. Bạn có thể bỏ qua tính năng này hoặc chọn ảnh có sẵn.
@@ -46,13 +54,15 @@ MTD Studio — developerhoangtruong@gmail.com
 
 # Privacy Policy — HabitGrid (English)
 
-*Developer: MTD Studio. Last updated: 11 Nov 2026. Applies to HabitGrid 1.0 and later.*
+*Developer: MTD Studio. Last updated: 30 Nov 2026. Applies to HabitGrid 6.0 and later.*
 
-HabitGrid is a habit-tracking app for Windows PCs, built so your data stays on your PC.
+HabitGrid is a local-first habit-tracking app for Windows PCs, built so your personal data stays on your PC.
 
-**Data stored.** Everything you enter or create (habits, schedules, check-ins, notes, journal entries, moods, challenges, routines, level/XP/badges, appearance and language settings, moment photos with metadata such as GPS removed, desktop widget positions and settings, backups and crash-report files) is stored **locally on your PC**.
+**Data stored.** Everything you enter or create (habits, schedules, check-ins, notes, journal entries, moods, goals, time blocks, challenges, routines, level/XP/badges, appearance and language settings, moment photos stripped of GPS/EXIF metadata, desktop widget and Dynamic Island settings, backups and crash-report files) is stored **locally on your PC**. Any optional user-supplied integration secrets (BYOK AI API key, GitHub PAT, Linear API key, or local webhook token) are encrypted at rest with **Windows DPAPI** scoped to your current Windows user.
 
-**Data sent.** HabitGrid does **not** collect or transmit your personal data to the developer or to any third party. There is no account, no advertising, no analytics, no trackers and no third-party SDKs. The only network connection is to the Microsoft Store for licence checks and purchases (see Purchases). The app handles only the data you enter, only to run the features you use.
+**Data sent & optional network connections.** HabitGrid does **not** operate a backend server and does **not** collect, sell, or transmit your personal data to the developer. There is no account, no advertising, no analytics, no trackers and no third-party telemetry SDKs. Network connections happen only for:
+1. **Microsoft Store:** license verification and in-app purchases (HabitGrid Pro).
+2. **Optional user-configured integrations (disabled by default):** if you explicitly configure **BYOK AI Coach**, requests go directly from your PC to the AI endpoint you specify under that provider's privacy terms; if you configure **GitHub or Linear** tokens, HabitGrid queries those APIs directly using your token to pull issues into Planner. **Localhost Webhook (`127.0.0.1`)** and **Local MCP (`stdio`)** remain strictly on-device.
 
 **Camera.** The camera is used only when you tap to take a moment photo, never in the background. You can skip it or pick an existing image instead.
 

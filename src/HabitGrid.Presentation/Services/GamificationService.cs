@@ -34,6 +34,7 @@ public sealed class GamificationService
     private readonly IDayProvider _days;
     private readonly IEntitlements _entitlements;
     private readonly IFocusRepository? _focus;
+    private readonly RollingLogCache? _logCache;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public GamificationService(
@@ -44,7 +45,8 @@ public sealed class GamificationService
         ISettingsStore settings,
         IDayProvider days,
         IEntitlements? entitlements = null,
-        IFocusRepository? focus = null)
+        IFocusRepository? focus = null,
+        RollingLogCache? logCache = null)
     {
         _habits = habits ?? throw new ArgumentNullException(nameof(habits));
         _logs = logs ?? throw new ArgumentNullException(nameof(logs));
@@ -54,6 +56,7 @@ public sealed class GamificationService
         _days = days ?? throw new ArgumentNullException(nameof(days));
         _entitlements = entitlements ?? new FreeEntitlements();
         _focus = focus;
+        _logCache = logCache;
     }
 
     /// <summary>Có mở khóa mới hoặc lên level (để giao diện ăn mừng).</summary>
@@ -80,12 +83,11 @@ public sealed class GamificationService
         {
             var today = _days.GetToday();
             var habits = await _habits.GetAllAsync(ct);
-            var logs = new List<DayLog>();
-
-            foreach (var habit in habits)
-            {
-                logs.AddRange(await _logs.GetAllForHabitAsync(habit.Id, ct));
-            }
+            var ids = habits.Select(h => h.Id).ToList();
+            var logsByHabit = _logCache is not null
+                ? await _logCache.GetForHabitsAsync(ids, today, ct)
+                : await _logs.GetAllForHabitsAsync(ids, ct);
+            var logs = logsByHabit.Values.SelectMany(l => l).ToList();
 
             var focus = _focus is null ? [] : await _focus.GetAllAsync(ct);
             var xp = XpEngine.Compute(habits, logs, today, focus: focus);
@@ -167,12 +169,11 @@ public sealed class GamificationService
     {
         var today = _days.GetToday();
         var habits = (await _habits.GetAllActiveAsync(ct)).Where(h => h.Kind != HabitKind.Quit).ToList();
-        var logs = new List<DayLog>();
-
-        foreach (var habit in habits)
-        {
-            logs.AddRange(await _logs.GetAllForHabitAsync(habit.Id, ct));
-        }
+        var ids = habits.Select(h => h.Id).ToList();
+        var logsByHabit = _logCache is not null
+            ? await _logCache.GetForHabitsAsync(ids, today, ct)
+            : await _logs.GetAllForHabitsAsync(ids, ct);
+        var logs = logsByHabit.Values.SelectMany(l => l).ToList();
 
         var active = logs.Where(l => l.Status == DayStatus.Done).Select(l => l.Day).ToHashSet();
         var frozen = logs.Where(l => l.Status == DayStatus.Frozen).Select(l => l.Day).ToHashSet();

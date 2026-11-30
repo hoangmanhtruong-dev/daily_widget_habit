@@ -11,6 +11,12 @@ namespace HabitGrid.Data.V3;
 /// </summary>
 public abstract class RepositoryBase
 {
+    /// <summary>
+    /// Bật/tắt ghi bản sao JSON vào bảng <c>sync_outbox</c>. Mặc định tắt (<c>false</c>) cho chế độ local-first
+    /// để tránh phình DB và giảm ~50% lượng ghi đĩa; bài test hoặc mô-đun đồng bộ có thể bật khi cần.
+    /// </summary>
+    public static bool EnableSyncOutbox { get; set; } = false;
+
     protected RepositoryBase(HabitGridDatabase database, IHlcClock clock, IDataChangeBus? bus)
     {
         Database = database ?? throw new ArgumentNullException(nameof(database));
@@ -35,6 +41,11 @@ public abstract class RepositoryBase
         object payload,
         Hlc hlc)
     {
+        if (!EnableSyncOutbox)
+        {
+            return;
+        }
+
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """

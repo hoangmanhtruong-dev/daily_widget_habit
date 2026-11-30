@@ -2,16 +2,21 @@ using FluentAssertions;
 using HabitGrid.Core.Domain;
 using HabitGrid.Presentation.Templates;
 using HabitGrid.Presentation.ViewModels;
+using DayOfWeekMask = HabitGrid.Core.Models.DayOfWeekMask;
 
 namespace HabitGrid.Presentation.Tests;
 
 public class OnboardingTests
 {
-    private static async Task GoToHabitsStepAsync(OnboardingViewModel vm)
+    private static async Task GoToHabitsStepAsync(OnboardingViewModel vm, bool clearStarterPicks = true)
     {
         await vm.NextAsync();                      // Welcome → Goals
         vm.ToggleTopic(HabitTopic.Fitness);
         await vm.NextAsync();                      // Goals → Habits
+        if (clearStarterPicks)
+        {
+            vm.Picked.Clear();
+        }
     }
 
     [Fact]
@@ -60,7 +65,11 @@ public class OnboardingTests
         vm.ToggleTopic(HabitTopic.Health);
         await vm.NextAsync();
         vm.Step.Should().Be(OnboardingStep.Habits);
-        vm.CanGoNext.Should().BeFalse("chưa chọn thói quen");
+        vm.Picked.Should().HaveCount(2, "tự chọn sẵn tối đa 2 thói quen mẫu khi mới vào bước Habits");
+        vm.CanGoNext.Should().BeTrue();
+
+        vm.Picked.Clear();
+        vm.CanGoNext.Should().BeFalse("đã bỏ hết thói quen");
 
         vm.TogglePick(HabitTemplates.Find("health.water")!);
         vm.CanGoNext.Should().BeTrue();
@@ -171,9 +180,11 @@ public class OnboardingTests
         var first = f.NewOnboarding();
         await GoToHabitsStepAsync(first);
         first.TogglePick(HabitTemplates.Find("fit.run")!);
+        first.Picked[0].SchedulePreset = OnboardingSchedulePreset.Weekdays;
         first.AddCustom("Việc riêng");
         await first.NextAsync(); // sang Buddy, lưu tiến độ
         first.BuddyName = "Bông";
+        first.EnableDesktopWidget = false;
 
         await first.NextAsync(); // sang Reminder, lưu lại cùng tên Buddy
 
@@ -184,7 +195,10 @@ public class OnboardingTests
         second.SelectedTopics.Should().Equal(HabitTopic.Fitness);
         second.Picked.Select(p => p.Name).Should().Equal("Chạy bộ", "Việc riêng");
         second.Picked[0].Template!.Id.Should().Be("fit.run");
+        second.Picked[0].SchedulePreset.Should().Be(OnboardingSchedulePreset.Weekdays);
+        second.Picked[1].SchedulePreset.Should().Be(OnboardingSchedulePreset.TemplateDefault);
         second.BuddyName.Should().Be("Bông");
+        second.EnableDesktopWidget.Should().BeFalse();
         second.Suggestions.Should().NotBeEmpty();
     }
 
@@ -260,6 +274,204 @@ public class OnboardingTests
         result.Errors.Select(e => e.Code).Should().Contain("limit.habits");
         result.Created.Should().HaveCount(1, "thói quen đầu đã tạo trước khi chạm giới hạn, báo rõ cho người dùng");
         (await f.Settings.GetAsync(SettingKeys.OnboardingDone)).Should().BeNull("chưa hoàn tất nên chưa đánh dấu xong");
+    }
+
+    [Fact]
+    public async Task EnteringHabits_AutoSeedsUpToTwoStarterPicks_AndDoesNotOverwriteExistingPicks()
+    {
+        using var f = new AppFixture();
+
+        // 2 chủ đề → lấy mẫu đầu tiên của mỗi chủ đề
+        var vmMulti = f.NewOnboarding();
+        await vmMulti.NextAsync();
+        vmMulti.ToggleTopic(HabitTopic.Fitness);
+        vmMulti.ToggleTopic(HabitTopic.Mind);
+        await vmMulti.NextAsync();
+
+        vmMulti.Step.Should().Be(OnboardingStep.Habits);
+        vmMulti.Picked.Select(p => p.Template?.Id).Should().Equal("fit.gym", "mind.meditate");
+
+        // Xóa hết rồi quay lại Goals → vào lại Habits sẽ không tự seed đè lại nữa
+        vmMulti.Picked.Clear();
+        vmMulti.CanGoNext.Should().BeFalse();
+        await vmMulti.BackAsync();
+        await vmMulti.NextAsync();
+        vmMulti.Picked.Should().BeEmpty();
+        vmMulti.CanGoNext.Should().BeFalse();
+
+        // 1 chủ đề → lấy 2 mẫu đầu tiên của chủ đề đó
+        var vmSingle = f.NewOnboarding();
+        await vmSingle.NextAsync();
+        vmSingle.ToggleTopic(HabitTopic.Health);
+        await vmSingle.NextAsync();
+        vmSingle.Picked.Select(p => p.Template?.Id).Should().Equal("health.water", "health.sleep");
+
+        // Đã có pick từ trước → không ghi đè hoặc thêm đè
+        var vmPrepicked = f.NewOnboarding();
+        await vmPrepicked.NextAsync();
+        vmPrepicked.ToggleTopic(HabitTopic.Study);
+        vmPrepicked.AddCustom("Viết nhật ký riêng");
+        await vmPrepicked.NextAsync();
+        vmPrepicked.Picked.Should().ContainSingle().Which.Name.Should().Be("Viết nhật ký riêng");
+    }
+
+    [Fact]
+    public async Task PickedHabit_WeekdaysPreset_CreatesMonToFriWeekDaysFrequency()
+    {
+        using var f = new AppFixture();
+        var vm = f.NewOnboarding();
+        await GoToHabitsStepAsync(vm);
+
+        vm.TogglePick(HabitTemplates.Find("fit.gym")!);
+        vm.TogglePick(HabitTemplates.Find("fit.run")!);
+        vm.AddCustom("Đọc bài");
+
+        var today = AppFixture.Today;
+        vm.Picked[0].SchedulePreset = OnboardingSchedulePreset.Weekdays;
+        vm.Picked[1].SchedulePreset = OnboardingSchedulePreset.Daily;
+        vm.Picked[2].SchedulePreset = OnboardingSchedulePreset.TemplateDefault;
+
+        vm.Picked[0].ResolveFrequency(today).Should().Be(new HabitFrequency.WeekDays(OnboardingViewModel.WeekdaysMask));
+        vm.Picked[1].ResolveFrequency(today).Should().Be(new HabitFrequency.Daily());
+        vm.Picked[2].ResolveFrequency(today).Should().Be(new HabitFrequency.Daily());
+
+        var result = await vm.FinishAsync();
+        result.Succeeded.Should().BeTrue();
+
+        var habits = await f.Habits.GetAllActiveAsync();
+        habits.Should().HaveCount(3);
+        habits[0].Frequency.Should().Be(new HabitFrequency.WeekDays(
+            DayOfWeekMask.Monday | DayOfWeekMask.Tuesday | DayOfWeekMask.Wednesday | DayOfWeekMask.Thursday | DayOfWeekMask.Friday));
+        habits[1].Frequency.Should().Be(new HabitFrequency.Daily());
+        habits[2].Frequency.Should().Be(new HabitFrequency.Daily());
+    }
+
+    [Fact]
+    public async Task PreviewCheckIn_TogglesUiState_WithoutWritingDayLogsOnFinish()
+    {
+        using var f = new AppFixture();
+        var vm = f.NewOnboarding();
+        await GoToHabitsStepAsync(vm);
+        vm.TogglePick(HabitTemplates.Find("fit.gym")!);
+        vm.TogglePick(HabitTemplates.Find("mind.meditate")!);
+
+        vm.PreviewCheckedIn.Should().BeFalse();
+        vm.PreviewCheckedIndex.Should().Be(-1);
+
+        vm.TogglePreviewCheckIn(0).Should().BeTrue();
+        vm.PreviewCheckedIn.Should().BeTrue();
+        vm.PreviewCheckedIndex.Should().Be(0);
+
+        vm.TogglePreviewCheckIn(1).Should().BeTrue();
+        vm.PreviewCheckedIn.Should().BeTrue();
+        vm.PreviewCheckedIndex.Should().Be(1);
+
+        // Chạm lại cùng chỉ số sẽ bỏ chọn
+        vm.TogglePreviewCheckIn(1).Should().BeFalse();
+        vm.PreviewCheckedIn.Should().BeFalse();
+        vm.PreviewCheckedIndex.Should().Be(-1);
+
+        // Chuẩn hóa chỉ số khi xóa phần tử cuối khỏi Picked
+        vm.TogglePreviewCheckIn(1).Should().BeTrue();
+        vm.RemovePicked(vm.Picked[1]);
+        vm.PreviewCheckedIn.Should().BeTrue();
+        vm.PreviewCheckedIndex.Should().Be(0);
+
+        var result = await vm.FinishAsync();
+        result.Succeeded.Should().BeTrue();
+
+        (await f.Logs.GetForDayAsync(AppFixture.Today)).Should().BeEmpty("preview check-in không bao giờ ghi DayLog thật");
+        foreach (var habit in result.Created)
+        {
+            (await f.Logs.GetAllForHabitAsync(habit.Id)).Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "1")]
+    [InlineData(false, "0")]
+    public async Task Finish_PersistsDesktopWidgetAutoStartSetting(bool enableWidget, string expectedSetting)
+    {
+        using var f = new AppFixture();
+        var vm = f.NewOnboarding();
+        await GoToHabitsStepAsync(vm, clearStarterPicks: false);
+        vm.EnableDesktopWidget = enableWidget;
+
+        var result = await vm.FinishAsync();
+
+        result.Succeeded.Should().BeTrue();
+        (await f.Settings.GetAsync(SettingKeys.WidgetsAutoStart)).Should().Be(expectedSetting);
+    }
+
+    [Fact]
+    public async Task Restore_LegacyOnboardingStateJson_DefaultsNewFieldsSafely()
+    {
+        using var f = new AppFixture();
+        const string legacyJson = """
+            {
+              "step": 4,
+              "topics": ["Fitness", "Mind"],
+              "picks": [
+                { "templateId": "fit.gym", "name": "Tập gym", "target": 1 },
+                { "templateId": null, "name": "Đọc tin", "target": 1 }
+              ],
+              "buddyName": "Bông",
+              "buddyColor": "#EC4899",
+              "reminder": "Morning",
+              "customTime": "08:30"
+            }
+            """;
+
+        await f.Settings.SetAsync(SettingKeys.OnboardingState, legacyJson);
+        var vm = f.NewOnboarding();
+
+        await vm.RestoreAsync();
+
+        vm.Step.Should().Be(OnboardingStep.Reminder);
+        vm.SelectedTopics.Should().BeEquivalentTo(new[] { HabitTopic.Fitness, HabitTopic.Mind });
+        vm.Picked.Should().HaveCount(2);
+        vm.Picked[0].Template!.Id.Should().Be("fit.gym");
+        vm.Picked[0].SchedulePreset.Should().Be(OnboardingSchedulePreset.TemplateDefault);
+        vm.Picked[0].IsNameCustomized.Should().BeFalse();
+        vm.Picked[1].Template.Should().BeNull();
+        vm.Picked[1].SchedulePreset.Should().Be(OnboardingSchedulePreset.TemplateDefault);
+        vm.Picked[1].IsNameCustomized.Should().BeTrue();
+        vm.BuddyName.Should().Be("Bông");
+        vm.BuddyColor.Should().Be("#EC4899");
+        vm.ReminderChoice.Should().Be(ReminderChoice.Morning);
+        vm.CustomReminderTime.Should().Be(new TimeOnly(8, 30));
+        vm.EnableDesktopWidget.Should().BeTrue("mặc định bật widget desktop với state cũ");
+    }
+
+    [Fact]
+    public async Task RefreshLocalization_UpdatesDefaultBuddyName_AndUnmodifiedTemplateNames()
+    {
+        using var f = new AppFixture();
+        var vm = f.NewOnboarding();
+        vm.BuddyName.Should().Be(f.Localizer["onboarding.buddy.default"]);
+
+        await GoToHabitsStepAsync(vm);
+        vm.TogglePick(HabitTemplates.Find("health.water")!);
+        vm.TogglePick(HabitTemplates.Find("fit.gym")!);
+        vm.Picked[1].IsNameCustomized = true;
+        vm.Picked[1].Name = "Gym buổi sáng";
+
+        f.Localizer.SetLanguage("en");
+        vm.RefreshLocalization();
+
+        vm.BuddyName.Should().Be("Buddy");
+        vm.Picked[0].Name.Should().Be("Drink water");
+        vm.Picked[0].Unit.Should().Be("glasses");
+        vm.Picked[0].IsNameCustomized.Should().BeFalse();
+        vm.Picked[1].Name.Should().Be("Gym buổi sáng", "tên đã chỉnh tay không bị ghi đè khi đổi ngôn ngữ");
+        vm.Suggestions.Should().NotBeEmpty();
+
+        // Khi người dùng đã đổi tên Buddy, đổi ngôn ngữ tiếp không ghi đè tên Buddy
+        vm.BuddyName = "Mochi";
+        f.Localizer.SetLanguage("ja");
+        vm.RefreshLocalization();
+
+        vm.BuddyName.Should().Be("Mochi");
     }
 
     private sealed class LimitedEntitlements : IEntitlements

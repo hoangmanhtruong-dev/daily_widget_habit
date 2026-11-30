@@ -15,6 +15,10 @@ namespace HabitGrid.WinUI.Pages;
 /// </summary>
 public static class RoutineRunDialog
 {
+    /// <summary>Chạy routine cho ngày hôm nay (từ Sidebar).</summary>
+    public static Task<bool> ShowAsync(XamlRoot root, Routine routine) =>
+        ShowAsync(root, routine, App.Host.Get<HabitGrid.Core.Services.IDayProvider>().GetToday());
+
     /// <summary>Trả về true nếu có bước nào được đánh dấu (để trang nạp lại).</summary>
     public static async Task<bool> ShowAsync(XamlRoot root, Routine routine, DateOnly day)
     {
@@ -34,7 +38,7 @@ public static class RoutineRunDialog
 
         if (plan.Count == 0)
         {
-            await new ContentDialog { XamlRoot = root, Title = routine.Name, Content = Ui.T("routine.run.nothing"), CloseButtonText = Ui.T("plus.close") }.ShowAsync();
+            await HabitGrid.WinUI.Controls.Studio.StudioDialogs.ShowMessageAsync(root, routine.Name, Ui.T("routine.run.nothing"), HabitGrid.WinUI.Controls.Studio.StatusKind.Info, Ui.T("plus.close"));
             return false;
         }
 
@@ -64,7 +68,7 @@ public static class RoutineRunDialog
         }
 
         var changed = false;
-        var dialog = new ContentDialog
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = routine.Name,
@@ -72,7 +76,7 @@ public static class RoutineRunDialog
             PrimaryButtonText = Ui.T("routine.run.start"),
             CloseButtonText = Ui.T("plus.close"),
             DefaultButton = ContentDialogButton.Primary
-        };
+        });
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
@@ -98,13 +102,39 @@ public static class RoutineRunDialog
 
     private static async Task<bool> RunAsync(XamlRoot root, Routine routine, RoutineRunner runner, DateOnly day)
     {
-        var check = new CheckInService(App.Host.Get<IDayLogRepository>(), App.Host.Get<ISettingsStore>());
+        var orchestrator = App.Host.Get<CheckInOrchestrator>();
+        var habitsRepo = App.Host.Get<IHabitRepository>();
         var logs = App.Host.Get<IDayLogRepository>();
+        var settings = App.Host.Get<ISettingsStore>();
         var marked = 0;
         var stepText = new TextBlock { FontSize = 22, TextWrapping = TextWrapping.Wrap };
         var clock = new TextBlock { FontSize = 48, HorizontalAlignment = HorizontalAlignment.Center };
         var progress = new TextBlock { Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"] };
         var bar = new ProgressBar { Minimum = 0, Maximum = runner.Steps.Count };
+        var substepsPanel = new StackPanel { Spacing = 6 };
+
+        // Guided Routine Runner Ambient controls
+        var ambientRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        var ambientBtn = new Button
+        {
+            Content = HabitGrid.WinUI.Focus.AmbientMixer.Instance.IsPlaying ? "🔊 " + Ui.T("studio.ambient.pause") : "🔈 " + Ui.T("studio.ambient.title"),
+            Style = (Style)Application.Current.Resources["GhostButtonStyle"]
+        };
+        ambientBtn.Click += async (_, _) =>
+        {
+            await HabitGrid.WinUI.Focus.AmbientMixer.Instance.LoadAsync(settings);
+            if (HabitGrid.WinUI.Focus.AmbientMixer.Instance.IsPlaying)
+            {
+                HabitGrid.WinUI.Focus.AmbientMixer.Instance.Pause();
+                ambientBtn.Content = "🔈 " + Ui.T("studio.ambient.title");
+            }
+            else
+            {
+                await HabitGrid.WinUI.Focus.AmbientMixer.Instance.PlayAsync();
+                ambientBtn.Content = "🔊 " + Ui.T("studio.ambient.pause");
+            }
+        };
+        ambientRow.Children.Add(ambientBtn);
 
         var pause = new Button { Style = (Style)Application.Current.Resources["GhostButtonStyle"] };
         var done = new Button { Content = Ui.T("routine.run.done"), Style = (Style)Application.Current.Resources["GradientButtonStyle"] };
@@ -119,16 +149,38 @@ public static class RoutineRunDialog
         buttons.Children.Add(done);
         buttons.Children.Add(skip);
 
-        var panel = new StackPanel { Spacing = 14, MinWidth = 420 };
+        var panel = new StackPanel { Spacing = 14, MinWidth = 440 };
         panel.Children.Add(progress);
         panel.Children.Add(bar);
         panel.Children.Add(stepText);
+        panel.Children.Add(substepsPanel);
         panel.Children.Add(clock);
+        panel.Children.Add(ambientRow);
         panel.Children.Add(buttons);
 
-        var dialog = new ContentDialog { XamlRoot = root, Title = routine.Name, Content = panel, CloseButtonText = Ui.T("routine.run.stop") };
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog { XamlRoot = root, Title = routine.Name, Content = panel, CloseButtonText = Ui.T("routine.run.stop") });
         var ticker = DispatcherQueue.GetForCurrentThread().CreateTimer();
         ticker.Interval = TimeSpan.FromMilliseconds(500);
+        Guid? lastRenderedHabitId = null;
+
+        async Task RenderSubstepsAsync(Guid habitId)
+        {
+            if (lastRenderedHabitId == habitId) return;
+            lastRenderedHabitId = habitId;
+            substepsPanel.Children.Clear();
+            var habit = await habitsRepo.GetByIdAsync(habitId);
+            if (habit is null || habit.Substeps.Count == 0) return;
+
+            var log = await logs.GetAsync(habitId, day);
+            var doneIds = (log?.CompletedSubstepIds ?? []).ToHashSet();
+            foreach (var sub in habit.Substeps.OrderBy(s => s.SortOrder))
+            {
+                var cb = new CheckBox { Content = sub.Title, IsChecked = doneIds.Contains(sub.Id), MinWidth = 0 };
+                var subId = sub.Id;
+                cb.Click += async (_, _) => await orchestrator.ToggleSubstepAsync(habitId, subId, day);
+                substepsPanel.Children.Add(cb);
+            }
+        }
 
         async Task MarkAsync(StepOutcome outcome)
         {
@@ -137,13 +189,12 @@ public static class RoutineRunDialog
                 return;
             }
 
-            // Đã xong ở nơi khác thì không bật tắt ngược lại.
             if ((await logs.GetAsync(outcome.Step.HabitId, day))?.Status == DayStatus.Done)
             {
                 return;
             }
 
-            await check.ToggleAsync(outcome.Step.HabitId, day);
+            await orchestrator.ToggleAsync(outcome.Step.HabitId, day);
             marked++;
         }
 
@@ -164,6 +215,7 @@ public static class RoutineRunDialog
             }
 
             var left = runner.Remaining(now);
+            _ = RenderSubstepsAsync(runner.Current!.HabitId);
             stepText.Text = $"{runner.Current!.Name}";
             clock.Text = $"{(int)left.TotalMinutes:00}:{left.Seconds:00}";
             progress.Text = Ui.Loc.Format("routine.run.step", runner.Index + 1, runner.Steps.Count) + " · " + Ui.Loc.Format("routine.run.total", (int)Math.Ceiling(runner.TotalRemaining(now).TotalMinutes));

@@ -55,13 +55,13 @@ public sealed class V4FeatureServicesTests
         var settings = new SettingsStore(db);
         var areaService = new AreaService(new HabitAreaRepository(db, clock), new FreeEntitlements());
 
-        for (var i = 1; i <= 3; i++)
+        for (var i = 1; i <= FreeEntitlements.FreeMaxAreas; i++)
         {
             var (ok, _, _) = await areaService.SaveAsync(null, $"Area {i}", "🏷️", "#8B5CF6");
             ok.Should().BeTrue();
         }
 
-        var (overOk, errKey, _) = await areaService.SaveAsync(null, "Area 4", "🏷️", "#8B5CF6");
+        var (overOk, errKey, _) = await areaService.SaveAsync(null, "Area Over Limit", "🏷️", "#8B5CF6");
         overOk.Should().BeFalse();
         errKey.Should().Be("area.err.limit");
 

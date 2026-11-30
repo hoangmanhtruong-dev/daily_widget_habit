@@ -46,16 +46,15 @@ public static class CrashReporting
         }
 
         var latest = pending[0];
-        var dialog = new ContentDialog
-        {
-            XamlRoot = root,
-            Title = Ui.T("crash.title"),
-            Content = new TextBlock { Text = Ui.Loc.Format("crash.body", pending.Count), TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = Ui.T("crash.open"),
-            SecondaryButtonText = Ui.T("crash.copy"),
-            CloseButtonText = Ui.T("plus.close"),
-            DefaultButton = ContentDialogButton.Primary
-        };
+        var dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.Create(
+            root,
+            Ui.T("crash.title"),
+            new TextBlock { Text = Ui.Loc.Format("crash.body", pending.Count), TextWrapping = TextWrapping.Wrap },
+            HabitGrid.WinUI.Controls.Studio.StatusKind.Error,
+            primaryText: Ui.T("crash.open"),
+            secondaryText: Ui.T("crash.copy"),
+            closeText: Ui.T("plus.close"),
+            defaultButton: ContentDialogButton.Primary);
 
         var result = await dialog.ShowAsync();
 

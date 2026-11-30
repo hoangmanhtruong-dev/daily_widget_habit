@@ -22,9 +22,10 @@ public class SchemaTests
         tables.Should().Contain([
             "habits", "reminders", "day_logs", "routines", "profile", "xp_events", "achievements",
             "widgets", "settings", "sync_outbox", "sync_state", "schema_info", "journal_entries",
-            "habit_areas", "quick_todos", "custom_rewards", "reward_redemptions"]);
+            "habit_areas", "quick_todos", "custom_rewards", "reward_redemptions", "focus_sessions",
+            "goals", "goal_milestones", "time_blocks", "daily_rituals"]);
 
-        fixture.Scalar("SELECT MAX(version) FROM schema_info;").Should().Be(5);
+        fixture.Scalar("SELECT MAX(version) FROM schema_info;").Should().Be(MigrationV7ObsidianStudio.SchemaVersion);
     }
 
     [Fact]
@@ -39,6 +40,7 @@ public class SchemaTests
     }
 }
 
+[Collection("SyncOutbox")]
 public class HabitRepositoryTests
 {
     [Fact]
@@ -192,6 +194,7 @@ public class HabitRepositoryTests
     [Fact]
     public async Task SetSortKey_ChangesOnlyOneRow_AndRejectsInvalidKey()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var a = V3Fixture.NewHabit("A", "V");
         var b = V3Fixture.NewHabit("B", "W");
@@ -209,6 +212,7 @@ public class HabitRepositoryTests
     [Fact]
     public async Task Purge_RemovesOnlyOldDeletedHabitsWithNoPendingSync()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var gone = V3Fixture.NewHabit("gone", "V");
         var keep = V3Fixture.NewHabit("keep", "W");
@@ -226,13 +230,40 @@ public class HabitRepositoryTests
         (await f.Habits.GetByIdAsync(gone.Id)).Should().BeNull();
         (await f.Habits.GetByIdAsync(keep.Id)).Should().NotBeNull();
     }
+
+    [Fact]
+    public async Task DayLogs_GetAllForHabits_BatchesMultipleHabitsIncludingEmptyOnes()
+    {
+        using var f = new V3Fixture();
+        var a = V3Fixture.NewHabit("A", "V");
+        var b = V3Fixture.NewHabit("B", "W");
+        var c = V3Fixture.NewHabit("C", "X");
+        await f.Habits.InsertAsync(a);
+        await f.Habits.InsertAsync(b);
+        await f.Habits.InsertAsync(c);
+
+        await f.DayLogs.UpsertAsync(new DayLog { HabitId = a.Id, Day = new DateOnly(2026, 2, 1), Value = 1, Status = DayStatus.Done });
+        await f.DayLogs.UpsertAsync(new DayLog { HabitId = a.Id, Day = new DateOnly(2026, 2, 2), Value = 1, Status = DayStatus.Done });
+        await f.DayLogs.UpsertAsync(new DayLog { HabitId = c.Id, Day = new DateOnly(2026, 2, 3), Value = 1, Status = DayStatus.Done });
+
+        var map = await f.DayLogs.GetAllForHabitsAsync([a.Id, b.Id, c.Id]);
+
+        map.Keys.Should().BeEquivalentTo([a.Id, b.Id, c.Id]);
+        map[a.Id].Should().HaveCount(2);
+        map[b.Id].Should().BeEmpty();
+        map[c.Id].Should().ContainSingle();
+
+        (await f.DayLogs.GetAllForHabitsAsync([])).Should().BeEmpty();
+    }
 }
 
+[Collection("SyncOutbox")]
 public class OutboxAndAtomicityTests
 {
     [Fact]
     public async Task EveryWrite_EnqueuesExactlyOneOutboxRow_WithHlcAndPayload()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var habit = V3Fixture.NewHabit();
 
@@ -257,6 +288,7 @@ public class OutboxAndAtomicityTests
     [Fact]
     public async Task OutboxHlcs_AreStrictlyIncreasingInOrderOfWrites()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var habit = V3Fixture.NewHabit();
         await f.Habits.InsertAsync(habit);
@@ -308,6 +340,7 @@ public class OutboxAndAtomicityTests
     }
 }
 
+[Collection("SyncOutbox")]
 public class DayLogRepositoryTests
 {
     private static readonly DateOnly D1 = new(2026, 2, 1);
@@ -365,6 +398,7 @@ public class DayLogRepositoryTests
     [Fact]
     public async Task Delete_RemovesRow_AndEmitsDeleteOp()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var habit = V3Fixture.NewHabit();
         await f.Habits.InsertAsync(habit);
@@ -393,6 +427,7 @@ public class DayLogRepositoryTests
     }
 }
 
+[Collection("SyncOutbox")]
 public class RoutineAndProfileRepositoryTests
 {
     [Fact]
@@ -424,6 +459,7 @@ public class RoutineAndProfileRepositoryTests
     [Fact]
     public async Task Profile_DefaultsThenRoundTrips_AndEnqueuesOnlyChangedKeys()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
 
         (await f.Profile.GetAsync()).Level.Should().Be(1);

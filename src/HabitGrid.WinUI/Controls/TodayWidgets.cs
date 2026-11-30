@@ -1,4 +1,5 @@
 using System.Numerics;
+using HabitGrid.Core.Domain.Gamification;
 using HabitGrid.Presentation.ViewModels;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -42,17 +43,22 @@ public sealed class WeekStrip : UserControl
     {
         var label = DayLabel(day.Day.DayOfWeek);
         var selected = day.IsSelected;
+        var future = day.IsFuture;
+        var isFull = !future && day.Fraction is >= 0.999;
 
         var pill = new Border
         {
-            CornerRadius = new CornerRadius(22),
+            CornerRadius = new CornerRadius(20),
             Padding = new Thickness(0, 10, 0, 10),
             Background = selected
                 ? (Brush)Application.Current.Resources["AccentGradientBrush"]
-                : (Brush)Application.Current.Resources["CardIdleBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["StrokeSubtleBrush"],
-            BorderThickness = new Thickness(selected ? 0 : 1),
-            Opacity = day.IsFuture ? 0.4 : 1
+                : future
+                    ? new SolidColorBrush(Ui.ParseColor("#0CFFFFFF"))
+                    : (Brush)Application.Current.Resources["LiquidGlassBrush"],
+            BorderBrush = future
+                ? new SolidColorBrush(Ui.ParseColor("#1CFFFFFF"))
+                : (Brush)Application.Current.Resources["GlassStrokeBrush"],
+            BorderThickness = new Thickness(selected ? 0 : 1)
         };
 
         var stack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
@@ -66,17 +72,40 @@ public sealed class WeekStrip : UserControl
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             Foreground = selected
                 ? (Brush)Application.Current.Resources["OnGradientBrush"]
-                : (Brush)Application.Current.Resources["TextMutedBrush"]
+                : future
+                    ? new SolidColorBrush(Ui.ParseColor("#C4C6D0"))
+                    : (Brush)Application.Current.Resources["TextMutedBrush"]
         });
 
         var ring = new Grid { Width = 38, Height = 38 };
-        var trackColor = selected ? Windows.UI.Color.FromArgb(70, 255, 255, 255) : Ui.ParseColor("#33808090");
-        ring.Children.Add(new Ellipse { Stroke = new SolidColorBrush(trackColor), StrokeThickness = 4 });
+        var trackColor = selected
+            ? Windows.UI.Color.FromArgb(70, 255, 255, 255)
+            : future
+                ? Ui.ParseColor("#22808090")
+                : Ui.ParseColor("#33808090");
+        ring.Children.Add(new Ellipse { Stroke = new SolidColorBrush(trackColor), StrokeThickness = 3.5 });
 
-        if (day.Fraction is { } fraction && fraction > 0)
+        if (!future && day.Fraction is { } fraction && fraction > 0)
         {
-            var color = selected ? Microsoft.UI.Colors.White : Ui.ParseColor("#A78BFA");
-            ring.Children.Add(ArcFor(fraction, color));
+            Brush strokeBrush = selected
+                ? new SolidColorBrush(Microsoft.UI.Colors.White)
+                : (Brush)Application.Current.Resources["AccentGradientBrush"];
+
+            if (isFull)
+            {
+                ring.Children.Add(new Ellipse
+                {
+                    Fill = selected
+                        ? new SolidColorBrush(Windows.UI.Color.FromArgb(48, 255, 255, 255))
+                        : new SolidColorBrush(Ui.ParseColor("#248B5CF6")),
+                    Stroke = strokeBrush,
+                    StrokeThickness = 3.5
+                });
+            }
+            else
+            {
+                ring.Children.Add(ArcFor(fraction, strokeBrush));
+            }
         }
 
         ring.Children.Add(new TextBlock
@@ -89,11 +118,45 @@ public sealed class WeekStrip : UserControl
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = selected
                 ? (Brush)Application.Current.Resources["OnGradientBrush"]
-                : (Brush)Application.Current.Resources["TextPrimaryBrush"]
+                : future
+                    ? new SolidColorBrush(Ui.ParseColor("#C4C6D0"))
+                    : (Brush)Application.Current.Resources["TextPrimaryBrush"]
         });
+
+        // Crisp ✓ badge on completed past/current days
+        if (isFull)
+        {
+            var checkBadge = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(7.5),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, -2, -2),
+                Background = selected
+                    ? new SolidColorBrush(Microsoft.UI.Colors.White)
+                    : (Brush)Application.Current.Resources["AccentGradientBrush"],
+                Child = new TextBlock
+                {
+                    Text = "✓",
+                    FontSize = 9,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = selected
+                        ? (Brush)Application.Current.Resources["AccentBrandBrush"]
+                        : new SolidColorBrush(Microsoft.UI.Colors.White)
+                }
+            };
+            ring.Children.Add(checkBadge);
+        }
+
         stack.Children.Add(ring);
         pill.Child = stack;
 
+        // Keep IsEnabled=true so WinUI's Disabled visual state does not dim future-day text below WCAG AA;
+        // block interaction via IsHitTestVisible / IsTabStop instead.
         var button = new Button
         {
             Content = pill,
@@ -102,29 +165,36 @@ public sealed class WeekStrip : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            IsEnabled = !day.IsFuture,
-            CornerRadius = new CornerRadius(22)
+            IsHitTestVisible = !future,
+            IsTabStop = !future,
+            CornerRadius = new CornerRadius(20)
         };
 
         var name = day.IsToday ? Ui.T("week.today") : day.Day.ToString("dddd d/M", Ui.CurrentCulture);
         var percent = day.Fraction is { } f ? $"{Math.Round(f * 100)}%" : string.Empty;
-        AutomationProperties.SetName(button, $"{name} {percent}".Trim());
+        var accessibleName = $"{name} {percent}".Trim();
+        AutomationProperties.SetName(button, accessibleName);
         AutomationProperties.SetItemStatus(button, selected ? "selected" : string.Empty);
-        button.Click += (_, _) => DaySelected?.Invoke(this, day.Day);
+        if (!future)
+        {
+            ToolTipService.SetToolTip(button, accessibleName);
+            button.Click += (_, _) => DaySelected?.Invoke(this, day.Day);
+        }
+
         return button;
     }
 
     /// <summary>Cung tròn thể hiện phần trăm hoàn thành, bắt đầu từ đỉnh theo chiều kim đồng hồ.</summary>
-    private static UIElement ArcFor(double fraction, Windows.UI.Color color)
+    private static UIElement ArcFor(double fraction, Brush strokeBrush)
     {
         const double size = 38;
-        const double thickness = 4;
+        const double thickness = 3.5;
         var radius = (size - thickness) / 2;
         var center = size / 2;
 
         if (fraction >= 0.999)
         {
-            return new Ellipse { Stroke = new SolidColorBrush(color), StrokeThickness = thickness };
+            return new Ellipse { Stroke = strokeBrush, StrokeThickness = thickness };
         }
 
         var angle = fraction * 2 * Math.PI;
@@ -145,7 +215,7 @@ public sealed class WeekStrip : UserControl
         return new Microsoft.UI.Xaml.Shapes.Path
         {
             Data = geometry,
-            Stroke = new SolidColorBrush(color),
+            Stroke = strokeBrush,
             StrokeThickness = thickness,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
@@ -164,15 +234,17 @@ public sealed class WeekStrip : UserControl
     };
 }
 
-/// <summary>Ô tổng quan lớn: Buddy theo tâm trạng + tiến độ hôm nay + chỗ cho XP/level (SPEC-V2-06).</summary>
+/// <summary>Ô tổng quan lớn: Buddy theo tâm trạng + tiến độ hôm nay + XP/level.</summary>
 public sealed class HeroTile : UserControl
 {
-    private readonly TextBlock _buddy = new() { FontSize = 56, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border _buddyBubble;
+    private readonly TextBlock _buddy = new() { FontSize = 48, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _headline = new();
     private readonly TextBlock _progressText = new();
-    private readonly Grid _bar = new() { Height = 12, CornerRadius = new CornerRadius(6) };
-    private readonly Border _barFill = new() { CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Microsoft.UI.Colors.White) };
+    private readonly Grid _bar = new() { Height = 10, CornerRadius = new CornerRadius(5) };
+    private readonly Border _barFill = new() { CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Microsoft.UI.Colors.White) };
     private readonly TextBlock _level = new();
+    private readonly TextBlock _xpRemaining = new();
     private readonly Grid _xpBar = new() { Height = 6, CornerRadius = new CornerRadius(3) };
     private readonly Border _xpFill = new() { CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Windows.UI.Color.FromArgb(230, 255, 255, 255)) };
 
@@ -180,11 +252,11 @@ public sealed class HeroTile : UserControl
     {
         IsTabStop = false;
 
-        var bubble = new Border
+        _buddyBubble = new Border
         {
-            Width = 96,
-            Height = 96,
-            CornerRadius = new CornerRadius(48),
+            Width = 76,
+            Height = 76,
+            CornerRadius = new CornerRadius(38),
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(56, 255, 255, 255)),
             VerticalAlignment = VerticalAlignment.Center,
             Child = _buddy
@@ -192,14 +264,19 @@ public sealed class HeroTile : UserControl
 
         _headline.FontFamily = (FontFamily)Application.Current.Resources["DisplayFont"];
         _headline.FontWeight = Microsoft.UI.Text.FontWeights.ExtraBold;
-        _headline.FontSize = 22;
+        _headline.FontSize = 20;
         _headline.Foreground = (Brush)Application.Current.Resources["OnGradientBrush"];
-        _headline.TextTrimming = TextTrimming.CharacterEllipsis;
+        _headline.TextWrapping = TextWrapping.Wrap;
 
-        _progressText.FontSize = 14;
+        _progressText.FontSize = 13;
         _progressText.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(235, 255, 255, 255));
         _level.FontSize = 12;
-        _level.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(215, 255, 255, 255));
+        _level.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        _level.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(235, 255, 255, 255));
+        _xpRemaining.FontSize = 11;
+        _xpRemaining.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(205, 255, 255, 255));
+        _xpRemaining.HorizontalAlignment = HorizontalAlignment.Right;
+        _xpRemaining.VerticalAlignment = VerticalAlignment.Center;
 
         _bar.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(70, 0, 0, 0));
         _bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) });
@@ -211,26 +288,35 @@ public sealed class HeroTile : UserControl
         _xpBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _xpBar.Children.Add(_xpFill);
 
-        var text = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        var xpHeader = new Grid { ColumnSpacing = 8 };
+        xpHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        xpHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        xpHeader.Children.Add(_level);
+        Grid.SetColumn(_xpRemaining, 1);
+        xpHeader.Children.Add(_xpRemaining);
+
+        var text = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(_headline);
         text.Children.Add(_bar);
         text.Children.Add(_progressText);
-        text.Children.Add(new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0), Children = { _level, _xpBar } });
+        text.Children.Add(new StackPanel { Spacing = 4, Margin = new Thickness(0, 4, 0, 0), Children = { xpHeader, _xpBar } });
 
-        var grid = new Grid { ColumnSpacing = 22, Padding = new Thickness(26, 22, 26, 22) };
+        var grid = new Grid { ColumnSpacing = 18, Padding = new Thickness(22, 20, 22, 20) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.Children.Add(bubble);
+        grid.Children.Add(_buddyBubble);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
 
         Content = new Border
         {
-            CornerRadius = new CornerRadius(32),
+            CornerRadius = new CornerRadius(24),
             Background = (Brush)Application.Current.Resources["AccentGradientBrush"],
             Child = grid
         };
     }
+
+    public void PulseProgress() => Motion.SpringPop(_buddyBubble, 0.86f);
 
     public void Update(TodayViewModel vm)
     {
@@ -254,12 +340,30 @@ public sealed class HeroTile : UserControl
         _progressText.Text = vm.TotalCount == 0 ? Ui.T("today.relax") : Ui.Progress(vm.DoneCount, vm.TotalCount);
         SetBar(_bar, vm.ProgressFraction);
 
-        // Chưa có hệ XP (SPEC-V2-06): thanh XP theo level giả định để giữ chỗ trong bố cục.
-        _level.Text = Ui.Loc.Format("today.level", vm.Level, vm.Xp);
-        var needed = Math.Max(1, (long)Math.Round(50 * Math.Pow(vm.Level, 1.6)));
-        SetBar(_xpBar, Math.Clamp(vm.Xp / (double)needed, 0, 1));
+        var floor = LevelCurve.XpToReach(vm.Level);
+        var next = LevelCurve.XpToReach(vm.Level + 1);
+        var isMax = vm.Level >= LevelCurve.MaxLevel || next <= floor;
 
-        AutomationProperties.SetName(this, $"{_headline.Text}. {_progressText.Text}");
+        if (isMax)
+        {
+            _level.Text = Ui.Loc.Format("today.level", vm.Level, vm.Xp);
+            _xpRemaining.Text = string.Empty;
+            _xpRemaining.Visibility = Visibility.Collapsed;
+            SetBar(_xpBar, 1.0);
+        }
+        else
+        {
+            var inLevel = Math.Max(0, vm.Xp - floor);
+            var needed = next - floor;
+            var remaining = Math.Max(0, next - vm.Xp);
+            _level.Text = Ui.Loc.Format("today.level.progress", vm.Level, inLevel, needed);
+            _xpRemaining.Text = Ui.Loc.Format("today.level.toNext", remaining, vm.Level + 1);
+            _xpRemaining.Visibility = Visibility.Visible;
+            var xpFraction = Math.Clamp(inLevel / (double)needed, 0, 1);
+            SetBar(_xpBar, xpFraction);
+        }
+
+        AutomationProperties.SetName(this, $"{_headline.Text}. {_progressText.Text}. {_level.Text}");
     }
 
     private static void SetBar(Grid bar, double fraction)
@@ -272,7 +376,7 @@ public sealed class HeroTile : UserControl
 /// <summary>Ô streak tổng: số ngày liền cỡ lớn, lửa đổi theo mốc, số freeze.</summary>
 public sealed class StreakTile : UserControl
 {
-    private readonly TextBlock _flame = new() { FontSize = 40 };
+    private readonly TextBlock _flame = new() { FontSize = 34, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _number = new();
     private readonly TextBlock _label = new();
     private readonly TextBlock _freeze = new();
@@ -285,22 +389,22 @@ public sealed class StreakTile : UserControl
         _freeze.FontSize = 12;
         _freeze.Foreground = (Brush)Application.Current.Resources["FreezeBrush"];
 
-        var numbers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var numbers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         numbers.Children.Add(_flame);
         numbers.Children.Add(_number);
 
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(numbers);
         stack.Children.Add(_label);
-        stack.Children.Add(new Border { Height = 8 });
+        stack.Children.Add(new Border { Height = 6 });
         stack.Children.Add(_freeze);
 
         Content = new Border
         {
-            CornerRadius = new CornerRadius(32),
-            Padding = new Thickness(26, 22, 26, 22),
-            Background = (Brush)Application.Current.Resources["CardIdleBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["StrokeSubtleBrush"],
+            CornerRadius = new CornerRadius(24),
+            Padding = new Thickness(20, 18, 20, 18),
+            Background = (Brush)Application.Current.Resources["LiquidGlassBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["GlassStrokeBrush"],
             BorderThickness = new Thickness(1),
             Child = stack
         };
@@ -310,7 +414,6 @@ public sealed class StreakTile : UserControl
     {
         var streak = vm.OverallStreak;
 
-        // Lửa đổi theo mốc streak (7 / 30 / 100 / 365).
         _flame.Text = streak switch
         {
             >= 365 => "💎",
@@ -323,37 +426,38 @@ public sealed class StreakTile : UserControl
 
         _number.Text = streak.ToString();
         _label.Text = Ui.T("today.streakLabel");
-        _freeze.Text = Ui.Loc.Format("today.freeze", vm.FreezeTokens);
-        AutomationProperties.SetName(this, $"{streak} {_label.Text}");
+        _freeze.Text = Ui.Loc.FormatFreezes(vm.FreezeTokens);
+        ToolTipService.SetToolTip(_freeze, Ui.T("today.freeze.tooltip"));
+        AutomationProperties.SetName(this, $"{streak} {_label.Text}. {_freeze.Text}");
     }
 }
 
-/// <summary>
-/// Ô "Focus nhanh" của hàng Mochi (v3): bắt đầu ngay một phiên Pomodoro 25 phút. Phiên chạy ở widget (tiếp tục kể cả khi đóng app),
-/// đồng hồ hiện trên viên thuốc Dynamic Island; trang Focus có đầy đủ lựa chọn.
-/// </summary>
+/// <summary>Ô "Focus nhanh": bắt đầu ngay một phiên Pomodoro 25 phút với nút pill gradient tím-hồng.</summary>
 public sealed class QuickFocusTile : UserControl
 {
+    private readonly TextBlock _title = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _startText = new() { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+    private readonly Button _startBtn;
 
     public QuickFocusTile()
     {
         IsTabStop = false;
+        _title.Style = (Style)Application.Current.Resources["CardTitleTextStyle"];
         _status.Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"];
-        _status.Text = Ui.T("today.quickFocus.hint");
 
-        var start = new Button
+        _startBtn = new Button
         {
             Style = (Style)Application.Current.Resources["GradientButtonStyle"],
-            Content = new TextBlock { Text = Ui.T("today.quickFocus.start"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
+            Content = _startText,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(12, 10, 12, 10)
+            Padding = new Thickness(12, 8, 12, 8),
+            MinHeight = 36
         };
-        AutomationProperties.SetName(start, Ui.T("today.quickFocus.start"));
-        start.Click += async (_, _) =>
+        _startBtn.Click += async (_, _) =>
         {
-            start.IsEnabled = false;
+            _startBtn.IsEnabled = false;
 
             try
             {
@@ -369,25 +473,36 @@ public sealed class QuickFocusTile : UserControl
             }
             finally
             {
-                start.IsEnabled = true;
+                _startBtn.IsEnabled = true;
             }
         };
 
+        RefreshLanguage();
+
         var stack = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(new TextBlock { Text = "⏱", FontSize = 34 });
-        stack.Children.Add(new TextBlock { Text = Ui.T("today.quickFocus.title"), Style = (Style)Application.Current.Resources["CardTitleTextStyle"], TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = "⏱", FontSize = 28 });
+        stack.Children.Add(_title);
         stack.Children.Add(_status);
-        stack.Children.Add(start);
+        stack.Children.Add(_startBtn);
 
         Content = new Border
         {
-            CornerRadius = new CornerRadius(32),
-            Padding = new Thickness(22, 20, 22, 20),
-            Background = (Brush)Application.Current.Resources["CardIdleBrush"],
+            CornerRadius = new CornerRadius(24),
+            Padding = new Thickness(20, 18, 20, 18),
+            Background = (Brush)Application.Current.Resources["LiquidGlassBrush"],
             BorderBrush = (Brush)Application.Current.Resources["GlassStrokeBrush"],
             BorderThickness = new Thickness(1),
             Child = stack
         };
+    }
+
+    public void RefreshLanguage()
+    {
+        _title.Text = Ui.T("today.quickFocus.title");
+        _status.Text = Ui.T("today.quickFocus.hint");
+        var startLabel = Ui.T("today.quickFocus.start");
+        _startText.Text = startLabel;
+        AutomationProperties.SetName(_startBtn, startLabel);
     }
 }
 
