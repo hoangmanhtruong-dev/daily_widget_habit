@@ -1,0 +1,20 @@
+HabitGrid
+Copyright 2026 Hoang Manh Truong (MTD Studio)
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+The HabitGrid name and logo are not licensed under the Apache License.
+
+-------------------------------------------------------------------------------
+Third-party components
+-------------------------------------------------------------------------------
+
+Microsoft Fluent Emoji (Buddy character artwork)
+Copyright (c) Microsoft Corporation.
+Licensed under the MIT License. See docs/third-party/FLUENT-EMOJI-LICENSE.txt.
+
+NuGet dependencies (CommunityToolkit.Mvvm, CommunityToolkit.WinUI.Notifications,
+Microsoft.Data.Sqlite, Microsoft.Extensions.DependencyInjection,
+Microsoft.WindowsAppSDK, SQLitePCLRaw, WPF-UI and others) are distributed
+under their own licenses, available from each package on nuget.org.
