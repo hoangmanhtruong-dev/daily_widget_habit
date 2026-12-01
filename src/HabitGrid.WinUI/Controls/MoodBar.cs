@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media;
 
 namespace HabitGrid.WinUI.Controls;
 
@@ -28,14 +27,21 @@ public sealed class MoodBar : UserControl
         IsTabStop = false;
         _title.Style = (Style)Application.Current.Resources["BodySecondaryTextStyle"];
 
-        // Năm cột bằng nhau co theo bề rộng ô (v3: ô Tâm trạng chỉ rộng 1 cột Bento; hàng ngang cố định làm mặt thứ 5 bị cắt).
         var row = new Grid { ColumnSpacing = 6 };
 
         for (var i = 0; i < Faces.Length; i++)
         {
             var value = i + 1;
             row.ColumnDefinitions.Add(new ColumnDefinition());
-            var button = new ToggleButton { Content = Faces[i], FontSize = 22, Padding = new Thickness(0, 2, 0, 2), MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, Style = (Style)Application.Current.Resources["ChipStyle"] };
+            var button = new ToggleButton
+            {
+                Content = Faces[i],
+                FontSize = 22,
+                Padding = new Thickness(0, 2, 0, 2),
+                MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Style = (Style)Application.Current.Resources["ChipStyle"]
+            };
             AutomationProperties.SetName(button, Faces[i]);
             button.Click += async (_, _) => await OnPickedAsync(value);
             Grid.SetColumn(button, i);
@@ -108,7 +114,14 @@ public sealed class MoodBar : UserControl
     {
         for (var i = 0; i < _buttons.Count; i++)
         {
-            _buttons[i].IsChecked = _mood == i + 1;
+            var selected = _mood == i + 1;
+            _buttons[i].IsChecked = selected;
+            // Emoji được chọn phóng to & nổi rõ, các emoji còn lại mờ nhẹ
+            _buttons[i].Opacity = _mood is null || selected ? 1.0 : 0.45;
+            if (selected && !_loading)
+            {
+                Motion.SpringPop(_buttons[i], fromScale: 1.22f);
+            }
         }
 
         _note.Visibility = _mood is null ? Visibility.Collapsed : Visibility.Visible;

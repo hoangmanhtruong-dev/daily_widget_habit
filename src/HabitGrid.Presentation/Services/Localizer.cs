@@ -12,6 +12,15 @@ public interface ILocalizer
 
     string Format(string key, params object?[] args);
 
+    /// <summary>Định dạng số ít/số nhiều theo <paramref name="count"/> (count == 1 → singularKey, ngược lại → pluralKey).</summary>
+    string Plural(int count, string singularKey, string pluralKey);
+
+    /// <summary>Định dạng số ngày (VD: "1 day" / "2 days" / "1 ngày").</summary>
+    string FormatDays(int count);
+
+    /// <summary>Định dạng số freeze token (VD: "❄ 1 freeze" / "❄ 0 freezes" / "❄ 2 freezes").</summary>
+    string FormatFreezes(int count);
+
     void SetLanguage(string language);
 
     event EventHandler? LanguageChanged;
@@ -41,6 +50,15 @@ public sealed class Localizer : ILocalizer
 
     public string Format(string key, params object?[] args) =>
         string.Format(_culture, this[key], args);
+
+    public string Plural(int count, string singularKey, string pluralKey) =>
+        Format(count == 1 ? singularKey : pluralKey, count);
+
+    public string FormatDays(int count) =>
+        Plural(count, "streak.day", "streak.days");
+
+    public string FormatFreezes(int count) =>
+        Plural(count, "today.freeze.one", "today.freeze");
 
     public void SetLanguage(string language)
     {

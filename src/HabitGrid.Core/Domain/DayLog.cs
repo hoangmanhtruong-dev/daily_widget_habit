@@ -9,8 +9,14 @@ public sealed record DayLog
 
     public DateOnly Day { get; init; }
 
-    /// <summary>Boolean 0/1; Count số lần; Duration số phút; Quit số lần lỡ.</summary>
+    /// <summary>Boolean 0/1; Count số lần; Duration số phút; Quit số lần lỡ; Dual số lần tích cực (+).</summary>
     public int Value { get; init; }
+
+    /// <summary>Số lần tiêu cực (−) trong ngày cho thói quen Dual (cho phép &gt; 0 ngay cả khi Value == 0).</summary>
+    public int NegativeValue { get; init; }
+
+    /// <summary>Danh sách Id các bước con (Substeps) đã tick hoàn thành trong ngày.</summary>
+    public IReadOnlyList<Guid>? CompletedSubstepIds { get; init; }
 
     public DayStatus Status { get; init; }
 

@@ -1,21 +1,24 @@
 using HabitGrid.Presentation.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace HabitGrid.WinUI.Pages;
 
-/// <summary>Cài đặt → Tạm nghỉ (F3): trạng thái hiện tại, bắt đầu (mọi thói quen), kết thúc sớm.</summary>
+/// <summary>Cài đặt → Tạm nghỉ (Graphite Teal Bento).</summary>
 public sealed partial class SettingsPage
 {
-    private void BuildVacationCard()
+    private void AppendVacationRow((StackPanel Outer, StackPanel Rows) group)
     {
         var service = App.Host.Get<VacationService>();
-        var card = Card(Ui.T("settings.vacation"));
-        card.Children.Add(new TextBlock { Text = Ui.T("settings.vacation.hint"), Style = Res("BodySecondaryTextStyle"), TextWrapping = TextWrapping.Wrap });
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(new TextBlock { Text = Ui.T("settings.vacation.hint"), Style = Res("MetricLabelStyle"), TextWrapping = TextWrapping.Wrap });
 
-        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var start = new Button { Content = Ui.T("vacation.start"), Style = Res("GradientButtonStyle") };
-        var end = new Button { Content = Ui.T("vacation.end"), Style = Res("GhostButtonStyle"), Visibility = Visibility.Collapsed };
+        var status = new TextBlock { FontSize = 13, Foreground = Brush("TextPrimaryBrush"), TextWrapping = TextWrapping.Wrap };
+        var start = new Button { Content = Ui.T("vacation.start"), Style = Res("MacPrimaryButtonStyle") };
+        var end = new Button { Content = Ui.T("vacation.end"), Style = Res("MacSecondaryButtonStyle"), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(start, Ui.T("vacation.start"));
+        AutomationProperties.SetName(end, Ui.T("vacation.end"));
 
         async Task RefreshAsync()
         {
@@ -43,9 +46,9 @@ public sealed partial class SettingsPage
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(start);
         buttons.Children.Add(end);
-        card.Children.Add(status);
-        card.Children.Add(buttons);
+        stack.Children.Add(status);
+        stack.Children.Add(buttons);
         _ = RefreshAsync();
-        Wrap(card);
+        AddGroupRow(group, stack, first: true);
     }
 }

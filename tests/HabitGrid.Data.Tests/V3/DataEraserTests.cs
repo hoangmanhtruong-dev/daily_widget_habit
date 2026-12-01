@@ -4,11 +4,13 @@ using HabitGrid.Data.V3;
 
 namespace HabitGrid.Data.Tests.V3;
 
+[Collection("SyncOutbox")]
 public class DataEraserTests
 {
     [Fact]
     public async Task EraseAll_RemovesHabitsLogsSettingsAndOutbox_ButKeepsTheSchema()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var f = new V3Fixture();
         var habit = V3Fixture.NewHabit();
         await f.Habits.InsertAsync(habit);

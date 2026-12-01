@@ -24,8 +24,28 @@ public partial class App : Application
         try
         {
             var arguments = Environment.GetCommandLineArgs();
+            var mcpMode = arguments.Contains("--mcp", StringComparer.OrdinalIgnoreCase);
             var smoke = arguments.Contains("--smoke", StringComparer.OrdinalIgnoreCase);
             var packageCheck = arguments.Contains("--package-check", StringComparer.OrdinalIgnoreCase);
+
+            // Local MCP Server stdio mode (headless, no UI window, allowed alongside running GUI instance).
+            if (mcpMode)
+            {
+                Host = await AppHost.CreateAsync(DispatcherQueue.GetForCurrentThread());
+                try
+                {
+                    await Host.Get<HabitGrid.Presentation.Services.PlusService>().InitializeAsync();
+                }
+                catch
+                {
+                    // Continue with offline/free entitlements if Store verification is unavailable.
+                }
+
+                await Task.Run(() => Host.Get<HabitGrid.Platform.Mcp.LocalMcpServer>().RunStdioAsync());
+                Host.Dispose();
+                Environment.Exit(0);
+                return;
+            }
 
             // Smoke test ghi dữ liệu: từ chối NGAY, trước cả khi dựng host (host có thể tạo/nhập CSDL).
             if ((smoke || packageCheck) && !AppPaths.IsCustomDataDir)
@@ -46,6 +66,13 @@ public partial class App : Application
             }
 
             Host = await AppHost.CreateAsync(DispatcherQueue.GetForCurrentThread());
+
+#if PRO_TEST_BUILD && !PRO_TEST_CLEAN
+            if (!smoke && !packageCheck)
+            {
+                await Services.MockStudioSeeder.EnsureSeededAsync(Host);
+            }
+#endif
 
             // CI kiểm tra gói MSIX đã cài: tạo CSDL ở vị trí mặc định (vùng dữ liệu của gói) và gieo hai thói quen mẫu cho WidgetHost đọc.
             if (packageCheck)
@@ -158,9 +185,13 @@ public partial class App : Application
     {
         LogSafe("Fatal startup error", ex);
         CrashReporting.Record("Fatal startup error", ex);
+        var isVi = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "vi";
+        var msg = isVi
+            ? $"HabitGrid không thể khởi động.\n\n{ex.Message}\n\nNhật ký: {AppPaths.LogDir}"
+            : $"HabitGrid couldn't start.\n\n{ex.Message}\n\nLogs: {AppPaths.LogDir}";
         MessageBox(
             IntPtr.Zero,
-            $"HabitGrid không thể khởi động.\n\n{ex.Message}\n\nNhật ký: {AppPaths.LogDir}",
+            msg,
             "HabitGrid",
             0x10);
         Environment.Exit(1);

@@ -14,6 +14,9 @@ public static class PackageIdentity
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetCurrentPackageFullName(ref int length, StringBuilder? name);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentPackageFamilyName(ref int length, StringBuilder? name);
+
     /// <summary>Nhẹ và không ném lỗi (khác <c>Package.Current</c>), dùng được ở mọi nơi kể cả trước khi giao diện dựng.</summary>
     public static bool IsPackaged
     {
@@ -46,6 +49,30 @@ public static class PackageIdentity
 
             var name = new StringBuilder(length);
             return GetCurrentPackageFullName(ref length, name) == 0 ? name.ToString() : null;
+        }
+    }
+
+    /// <summary>Package Family Name (dùng để tạo AUMID kích hoạt trực tiếp COM), null nếu không đóng gói.</summary>
+    public static string? FamilyName
+    {
+        get
+        {
+            var length = 0;
+
+            try
+            {
+                if (GetCurrentPackageFamilyName(ref length, null) == ErrorNoPackage)
+                {
+                    return null;
+                }
+
+                var name = new StringBuilder(length);
+                return GetCurrentPackageFamilyName(ref length, name) == 0 ? name.ToString() : null;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return null;
+            }
         }
     }
 }

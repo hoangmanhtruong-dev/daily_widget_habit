@@ -1,5 +1,7 @@
 using System.Text.Json;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.Phases;
+using HabitGrid.Core.Domain.Substeps;
 using DayOfWeekMask = HabitGrid.Core.Models.DayOfWeekMask;
 using Microsoft.Data.Sqlite;
 using Sql = HabitGrid.Data.Repositories.SqlMapping;
@@ -11,7 +13,8 @@ public sealed class HabitRepository : RepositoryBase, IHabitRepository
     internal const string Columns = """
         id, name, description, icon, color_hue, kind, target_value, target_unit, frequency_json, time_of_day,
         start_date, ask_mood, allow_notes, allow_freeze, routine_id, routine_order, tags_json, sort_key,
-        archived_at, deleted_at, created_at, updated_at, hlc, shared_challenge_id, skip_weekends, area_id
+        archived_at, deleted_at, created_at, updated_at, hlc, shared_challenge_id, skip_weekends, area_id,
+        substeps_json, phases_json, is_discreet, goal_id, default_duration_min
         """;
 
     public HabitRepository(HabitGridDatabase database, IHlcClock clock, IDataChangeBus? bus = null)
@@ -161,7 +164,9 @@ public sealed class HabitRepository : RepositoryBase, IHabitRepository
                 allow_freeze = $allow_freeze, routine_id = $routine_id, routine_order = $routine_order,
                 tags_json = $tags_json, sort_key = $sort_key, archived_at = $archived_at, deleted_at = $deleted_at,
                 updated_at = $updated_at, hlc = $hlc, shared_challenge_id = $shared_challenge_id,
-                skip_weekends = $skip_weekends, area_id = $area_id
+                skip_weekends = $skip_weekends, area_id = $area_id,
+                substeps_json = $substeps_json, phases_json = $phases_json, is_discreet = $is_discreet,
+                goal_id = $goal_id, default_duration_min = $default_duration_min
             WHERE id = $id;
             """))
         {
@@ -291,14 +296,20 @@ public sealed class HabitRepository : RepositoryBase, IHabitRepository
             Version = Hlc.Parse(r.GetString(22)),
             SharedChallengeId = r.IsDBNull(23) ? null : Guid.Parse(r.GetString(23)),
             SkipWeekends = r.GetInt32(24) != 0,
-            AreaId = r.IsDBNull(25) ? null : Guid.Parse(r.GetString(25))
+            AreaId = r.IsDBNull(25) ? null : Guid.Parse(r.GetString(25)),
+            Substeps = JsonSerializer.Deserialize<List<HabitSubstep>>(r.GetString(26), DomainJson.Options) ?? [],
+            Phases = JsonSerializer.Deserialize<List<HabitPhase>>(r.GetString(27), DomainJson.Options) ?? [],
+            IsDiscreet = r.GetInt32(28) != 0,
+            GoalId = r.IsDBNull(29) ? null : Guid.Parse(r.GetString(29)),
+            DefaultDurationMinutes = r.IsDBNull(30) ? null : r.GetInt32(30)
         };
     }
 
     internal static string Placeholders() =>
         "$id, $name, $description, $icon, $color_hue, $kind, $target_value, $target_unit, $frequency_json, $time_of_day, " +
         "$start_date, $ask_mood, $allow_notes, $allow_freeze, $routine_id, $routine_order, $tags_json, $sort_key, " +
-        "$archived_at, $deleted_at, $created_at, $updated_at, $hlc, $shared_challenge_id, $skip_weekends, $area_id";
+        "$archived_at, $deleted_at, $created_at, $updated_at, $hlc, $shared_challenge_id, $skip_weekends, $area_id, " +
+        "$substeps_json, $phases_json, $is_discreet, $goal_id, $default_duration_min";
 
     internal static void Bind(SqliteCommand c, Habit h)
     {
@@ -328,5 +339,10 @@ public sealed class HabitRepository : RepositoryBase, IHabitRepository
         c.Parameters.AddWithValue("$shared_challenge_id", h.SharedChallengeId is { } sid ? sid.ToString("D") : DBNull.Value);
         c.Parameters.AddWithValue("$skip_weekends", h.SkipWeekends ? 1 : 0);
         c.Parameters.AddWithValue("$area_id", h.AreaId is { } aid ? aid.ToString("D") : DBNull.Value);
+        c.Parameters.AddWithValue("$substeps_json", JsonSerializer.Serialize(h.Substeps ?? [], DomainJson.Options));
+        c.Parameters.AddWithValue("$phases_json", JsonSerializer.Serialize(h.Phases ?? [], DomainJson.Options));
+        c.Parameters.AddWithValue("$is_discreet", h.IsDiscreet ? 1 : 0);
+        c.Parameters.AddWithValue("$goal_id", h.GoalId is { } gid ? gid.ToString("D") : DBNull.Value);
+        c.Parameters.AddWithValue("$default_duration_min", h.DefaultDurationMinutes is { } dur ? dur : DBNull.Value);
     }
 }

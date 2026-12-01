@@ -47,12 +47,15 @@ public static class ReadOnlyHabits
 /// </summary>
 public sealed class PlusService
 {
+    public const string PlanSignPurpose = "plan";
+
     private readonly IPlusStore _store;
     private readonly ILicenseCache _cache;
     private readonly LiveEntitlements _live;
     private readonly ISettingsStore _settings;
     private readonly IHabitRepository _habits;
     private readonly Func<DateTime> _utcNow;
+    private readonly IIntegritySigner? _signer;
 
     public PlusService(
         IPlusStore store,
@@ -60,7 +63,8 @@ public sealed class PlusService
         LiveEntitlements live,
         ISettingsStore settings,
         IHabitRepository habits,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        IIntegritySigner? signer = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -68,6 +72,7 @@ public sealed class PlusService
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _habits = habits ?? throw new ArgumentNullException(nameof(habits));
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _signer = signer;
         Status = LicensePolicy.Evaluate(null, _utcNow());
     }
 
@@ -83,8 +88,16 @@ public sealed class PlusService
     /// <summary>Khi mở app: áp quyền từ cache ngay (offline vẫn đúng), rồi xác minh với Store nếu được.</summary>
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        Apply(_cache.Load());
+        await ApplyCachedOnlyAsync(ct);
         await RefreshAsync(ct);
+        await ApplyPromoAsync(ct);
+        await UpdateAllowanceAsync(ct);
+    }
+
+    /// <summary>Áp quyền Plus ngay lập tức từ cache cục bộ mà không gọi Windows Store qua mạng.</summary>
+    public async Task ApplyCachedOnlyAsync(CancellationToken ct = default)
+    {
+        Apply(_cache.Load());
         await ApplyPromoAsync(ct);
         await UpdateAllowanceAsync(ct);
     }
@@ -206,7 +219,7 @@ public sealed class PlusService
         var result = await GetAllowanceAsync(ct);
         var formatted = ReadOnlyHabits.Format(result.ReadOnly.OrderBy(id => id));
 
-        // Cho WidgetHost (tiến trình khác) biết có Plus không, để bật/tắt widget khoảnh khắc.
+        // Cho WidgetHost (tiến trình khác) biết có Pro không, để bật/tắt widget nâng cao.
         var plusFlag = Status.IsPlus ? "1" : "0";
 
         if (await _settings.GetAsync(PlusFlagKey, ct) != plusFlag)
@@ -220,8 +233,43 @@ public sealed class PlusService
             Changed?.Invoke(this, EventArgs.Empty);
         }
 
+        if (_signer is not null)
+        {
+            var payload = BuildPlanPayload(plusFlag, formatted);
+            var sig = _signer.Sign(PlanSignPurpose, payload);
+            await _settings.SetAsync(SettingKeys.PlanSignature, sig, ct);
+        }
+
         return result;
     }
+
+    /// <summary>Xác minh chữ ký toàn vẹn cho <c>plan.isPlus</c> và <c>plan.readonly</c> đang lưu trong SQLite.</summary>
+    public async Task<bool> VerifyStoredPlanIntegrityAsync(CancellationToken ct = default)
+    {
+        if (_signer is null)
+        {
+            return true;
+        }
+
+        var plusFlag = await _settings.GetAsync(PlusFlagKey, ct);
+        var readOnlyRaw = await _settings.GetAsync(ReadOnlyHabits.Key, ct);
+        var sig = await _settings.GetAsync(SettingKeys.PlanSignature, ct);
+        return VerifyPlanIntegrity(_signer, plusFlag, readOnlyRaw, sig);
+    }
+
+    public static bool VerifyPlanIntegrity(
+        IIntegritySigner signer,
+        string? plusFlag,
+        string? readOnlyRaw,
+        string? signature)
+    {
+        ArgumentNullException.ThrowIfNull(signer);
+        var payload = BuildPlanPayload(plusFlag ?? "0", readOnlyRaw ?? string.Empty);
+        return signer.Verify(PlanSignPurpose, payload, signature);
+    }
+
+    private static string BuildPlanPayload(string plusFlag, string readOnlyFormatted) =>
+        $"{plusFlag}|{readOnlyFormatted}";
 
     private void Apply(LicenseState? state)
     {

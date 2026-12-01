@@ -15,7 +15,8 @@ public sealed record QuickTodo(
     DateOnly Day,
     bool IsDone,
     DateTime CreatedAt,
-    DateTime? CompletedAt = null);
+    DateTime? CompletedAt = null,
+    bool Rollover = true);
 
 /// <summary>Phần thưởng tự định nghĩa ngoài đời do người dùng tạo và đổi bằng xu kiếm từ check-in.</summary>
 public sealed record CustomReward(
@@ -211,4 +212,90 @@ public static class GentleStreakRules
 
         return null;
     }
+
+    /// <summary>Kiểm tra có thể sửa chuỗi ngay bằng RepairToken hay không.</summary>
+    public static bool CanRepairWithToken(
+        Habit habit,
+        IReadOnlyList<DayLog> logs,
+        DateOnly today,
+        int availableTokens,
+        IScheduleCalculator? schedule = null)
+    {
+        if (availableTokens <= 0)
+        {
+            return false;
+        }
+
+        return FindRepairableMissedDay(habit, logs, today, schedule) is not null;
+    }
+
+    /// <summary>
+    /// Tìm ngày bị lỡ có thể tự động hàn gắn bằng "Thử thách nối chuỗi" (2-day bounce-back):
+    /// người dùng đã hoàn thành 2 ngày có lịch liên tiếp ngay sau 1 ngày lỡ duy nhất (trong đó trước ngày lỡ đã có chuỗi Done).
+    /// </summary>
+    public static DateOnly? FindBounceBackRepairableDay(
+        Habit habit,
+        IReadOnlyList<DayLog> logs,
+        DateOnly today,
+        IScheduleCalculator? schedule = null)
+    {
+        ArgumentNullException.ThrowIfNull(habit);
+        ArgumentNullException.ThrowIfNull(logs);
+
+        if (habit.Kind == HabitKind.Quit || today <= habit.StartDate)
+        {
+            return null;
+        }
+
+        schedule ??= new ScheduleCalculator();
+        if (!schedule.IsScheduled(habit, today))
+        {
+            return null;
+        }
+
+        var byDay = logs.ToDictionary(l => l.Day);
+
+        // Hôm nay phải là ngày Done thứ 2 của nhịp hồi phục.
+        if (!byDay.TryGetValue(today, out var todayLog) || todayLog.Status != DayStatus.Done)
+        {
+            return null;
+        }
+
+        // Thu thập 3 ngày có lịch gần nhất trước today:
+        // [0] = ngày hồi phục đầu tiên (phải Done),
+        // [1] = ngày bị lỡ cần hàn gắn (không Done/Skipped/Frozen, trong vòng 48h trước ngày hồi phục đầu tiên),
+        // [2] = ngày có lịch ngay trước ngày bị lỡ (phải Done để xác nhận trước đó đang có chuỗi).
+        var prevScheduled = new List<DateOnly>(3);
+        for (var d = today.AddDays(-1); d >= habit.StartDate && d >= today.AddDays(-21) && prevScheduled.Count < 3; d = d.AddDays(-1))
+        {
+            if (schedule.IsScheduled(habit, d))
+            {
+                prevScheduled.Add(d);
+            }
+        }
+
+        if (prevScheduled.Count < 3)
+        {
+            return null;
+        }
+
+        var bounceDay1 = prevScheduled[0];
+        var missedDay = prevScheduled[1];
+        var beforeMissDay = prevScheduled[2];
+
+        var bounce1Done = byDay.TryGetValue(bounceDay1, out var b1) && b1.Status == DayStatus.Done;
+        var isMissed = !byDay.TryGetValue(missedDay, out var mLog)
+            || mLog.Status is not (DayStatus.Done or DayStatus.Skipped or DayStatus.Frozen);
+        var beforeDone = byDay.TryGetValue(beforeMissDay, out var bef) && bef.Status == DayStatus.Done;
+
+        return bounce1Done && isMissed && beforeDone ? missedDay : null;
+    }
+
+    /// <summary>Kiểm tra đã đủ điều kiện hàn gắn chuỗi bằng 2 ngày hồi phục liên tiếp (bounce-back) chưa.</summary>
+    public static bool CanRepairWithBounceBack(
+        Habit habit,
+        IReadOnlyList<DayLog> logs,
+        DateOnly today,
+        IScheduleCalculator? schedule = null) =>
+        FindBounceBackRepairableDay(habit, logs, today, schedule) is not null;
 }

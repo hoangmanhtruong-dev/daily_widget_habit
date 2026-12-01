@@ -1,17 +1,34 @@
 namespace HabitGrid.Core.Domain.Calendar;
 
 /// <summary>Một ô của lịch tháng. <see cref="Due"/> là số thói quen đến hạn (không tính bỏ qua/đóng băng), <see cref="Done"/> là số đã xong.</summary>
-public sealed record CalendarCell(DateOnly Day, bool InMonth, bool IsToday, bool IsFuture, int Due, int Done)
+public sealed record CalendarCell(
+    DateOnly Day,
+    bool InMonth,
+    bool IsToday,
+    bool IsFuture,
+    int Due,
+    int Done,
+    bool IsBeforeFirstHabit = false)
 {
     /// <summary>Tỷ lệ hoàn thành 0..1; 0 khi không có gì đến hạn.</summary>
     public double Fraction => Due == 0 ? 0 : Done / (double)Due;
 
     /// <summary>Có việc đến hạn và đã xong hết.</summary>
     public bool IsComplete => Due > 0 && Done >= Due;
+
+    /// <summary>Ngày đã qua, có thói quen đến hạn nhưng hoàn thành 0%.</summary>
+    public bool IsMissed => InMonth && !IsFuture && !IsToday && !IsBeforeFirstHabit && Due > 0 && Done == 0;
 }
 
 /// <summary>Lưới tháng theo tuần (mỗi tuần 7 ô) cùng tổng kết của tháng.</summary>
-public sealed record MonthGrid(DateOnly Month, IReadOnlyList<IReadOnlyList<CalendarCell>> Weeks, int PerfectDays, int ActiveDays, double AverageFraction);
+public sealed record MonthGrid(
+    DateOnly Month,
+    IReadOnlyList<IReadOnlyList<CalendarCell>> Weeks,
+    int PerfectDays,
+    int ActiveDays,
+    double AverageFraction,
+    int TotalDone = 0,
+    int TotalDue = 0);
 
 /// <summary>
 /// Dựng lịch tháng từ thói quen và nhật ký: mỗi ngày có bao nhiêu việc đến hạn và đã xong. Thuần logic, không phụ thuộc giao diện.
@@ -32,10 +49,13 @@ public static class MonthCalendar
         var gridStart = PeriodCalendar.StartOfWeek(first, weekStart);
         var gridEnd = PeriodCalendar.StartOfWeek(last, weekStart).AddDays(6);
         var tracked = habits.Where(h => h.Kind != HabitKind.Quit && h.DeletedAt is null).ToList();
+        DateOnly? earliestStart = tracked.Count > 0 ? tracked.Min(h => h.StartDate) : null;
 
         var weeks = new List<IReadOnlyList<CalendarCell>>();
         var perfect = 0;
         var active = 0;
+        var totalDone = 0;
+        var totalDue = 0;
         var fractionSum = 0.0;
         var fractionDays = 0;
 
@@ -74,12 +94,22 @@ public static class MonthCalendar
                     }
                 }
 
-                var cell = new CalendarCell(day, day.Month == first.Month && day.Year == first.Year, day == today, day > today, due, done);
+                var isBeforeFirst = earliestStart is null || day < earliestStart.Value;
+                var cell = new CalendarCell(
+                    day,
+                    day.Month == first.Month && day.Year == first.Year,
+                    day == today,
+                    day > today,
+                    due,
+                    done,
+                    isBeforeFirst);
                 row.Add(cell);
 
-                if (cell.InMonth && due > 0)
+                if (cell.InMonth && !isBeforeFirst && due > 0)
                 {
                     active++;
+                    totalDone += done;
+                    totalDue += due;
                     fractionSum += cell.Fraction;
                     fractionDays++;
 
@@ -93,6 +123,6 @@ public static class MonthCalendar
             weeks.Add(row);
         }
 
-        return new MonthGrid(first, weeks, perfect, active, fractionDays == 0 ? 0 : fractionSum / fractionDays);
+        return new MonthGrid(first, weeks, perfect, active, fractionDays == 0 ? 0 : fractionSum / fractionDays, totalDone, totalDue);
     }
 }

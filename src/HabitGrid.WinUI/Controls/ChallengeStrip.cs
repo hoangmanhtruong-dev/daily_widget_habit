@@ -57,7 +57,7 @@ public sealed class ChallengeStrip : UserControl
             ChallengeState.Failed => p.FailedOn is { } on
                 ? Ui.Loc.Format("challenge.failed", on.ToString("dd/MM", Ui.CurrentCulture))
                 : Ui.T("challenge.closed"),
-            _ => Ui.Loc.Format("challenge.day", p.DayNumber, c.Days) + " · " + Ui.Loc.Format("challenge.left", p.DaysLeft)
+            _ => Ui.Loc.Format("challenge.day", p.DayNumber, c.Days) + " · " + Ui.Loc.Plural(p.DaysLeft, "challenge.left.one", "challenge.left")
         };
 
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

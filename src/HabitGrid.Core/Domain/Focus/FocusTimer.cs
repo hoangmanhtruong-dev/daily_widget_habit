@@ -4,7 +4,8 @@ public enum FocusMode
 {
     Pomodoro,
     Countdown,
-    Stopwatch
+    Stopwatch,
+    Flowmodoro
 }
 
 public enum FocusPhase
@@ -41,7 +42,7 @@ public sealed class FocusTimer
 
     public FocusTimer(FocusMode mode, TimeSpan work, TimeSpan breakLength, Guid? habitId)
     {
-        if (mode != FocusMode.Stopwatch)
+        if (mode is not (FocusMode.Stopwatch or FocusMode.Flowmodoro))
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(work, TimeSpan.FromMinutes(1));
         }
@@ -68,13 +69,23 @@ public sealed class FocusTimer
     public TimeSpan Elapsed(DateTime nowUtc) =>
         TimeSpan.FromSeconds(_state.AccumulatedSeconds + (_state.RunningSinceUtc is { } since ? Math.Max(0, (nowUtc - since).TotalSeconds) : 0));
 
-    /// <summary>Thời gian còn lại của pha hiện tại (bấm giờ thì không có).</summary>
+    /// <summary>Thời gian còn lại của pha hiện tại (bấm giờ &amp; Flowmodoro lúc làm việc thì không có).</summary>
     public TimeSpan? Remaining(DateTime nowUtc) => _state.Phase switch
     {
-        FocusPhase.Work when _state.Mode != FocusMode.Stopwatch => TimeSpan.FromSeconds(Math.Max(0, _state.WorkSeconds - Elapsed(nowUtc).TotalSeconds)),
+        FocusPhase.Work when _state.Mode is not (FocusMode.Stopwatch or FocusMode.Flowmodoro) => TimeSpan.FromSeconds(Math.Max(0, _state.WorkSeconds - Elapsed(nowUtc).TotalSeconds)),
         FocusPhase.Break when _state.BreakEndsAtUtc is { } end => end > nowUtc ? end - nowUtc : TimeSpan.Zero,
         _ => null
     };
+
+    /// <summary>
+    /// Thời lượng nghỉ khuyến nghị cho Flowmodoro (Flowtime): <c>Math.Clamp(elapsedSeconds / 5, 180, 1800)</c>
+    /// (tối thiểu 3 phút, tối đa 30 phút; ví dụ 50 phút làm sâu → nghỉ 10 phút).
+    /// </summary>
+    public static int RecommendedFlowBreakSeconds(int elapsedSeconds) =>
+        Math.Clamp(Math.Max(0, elapsedSeconds) / 5, 180, 1800);
+
+    public static TimeSpan RecommendedFlowBreak(TimeSpan elapsed) =>
+        TimeSpan.FromSeconds(RecommendedFlowBreakSeconds((int)Math.Floor(Math.Max(0, elapsed.TotalSeconds))));
 
     public void Start(DateTime nowUtc)
     {
@@ -129,7 +140,7 @@ public sealed class FocusTimer
     /// <summary>Gọi định kỳ: tự kết thúc pha làm việc khi hết giờ (trả về kết quả đúng một lần), kết thúc nghỉ thì về Idle.</summary>
     public FocusResult? Tick(DateTime nowUtc)
     {
-        if (_state.Phase == FocusPhase.Work && _state.Mode != FocusMode.Stopwatch && Elapsed(nowUtc).TotalSeconds >= _state.WorkSeconds)
+        if (_state.Phase == FocusPhase.Work && _state.Mode is not (FocusMode.Stopwatch or FocusMode.Flowmodoro) && Elapsed(nowUtc).TotalSeconds >= _state.WorkSeconds)
         {
             // Thời điểm kết thúc thật = lúc đủ giờ, không phải lúc nhịp Tick đến (máy bận/ngủ).
             var overshoot = Elapsed(nowUtc).TotalSeconds - _state.WorkSeconds;
@@ -148,6 +159,38 @@ public sealed class FocusTimer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Kết thúc pha làm sâu của Flowmodoro và tự động chuyển sang pha nghỉ với thời lượng khuyến nghị
+    /// <see cref="RecommendedFlowBreakSeconds"/>. Trả về kết quả phiên nếu đã làm ít nhất 1 phút.
+    /// </summary>
+    public FocusResult? CompleteFlowWork(DateTime nowUtc)
+    {
+        if (_state.Mode != FocusMode.Flowmodoro || _state.Phase != FocusPhase.Work)
+        {
+            return null;
+        }
+
+        var elapsed = Elapsed(nowUtc);
+        var elapsedSeconds = (int)Math.Floor(Math.Max(0, elapsed.TotalSeconds));
+        var minutes = elapsedSeconds / 60;
+        var breakSeconds = RecommendedFlowBreakSeconds(elapsedSeconds);
+
+        FocusResult? result = minutes >= 1
+            ? new FocusResult(_state.HabitId, _state.StartedAtUtc ?? nowUtc, nowUtc, minutes, _state.Mode, true)
+            : null;
+
+        _state = _state with
+        {
+            Phase = FocusPhase.Break,
+            BreakSeconds = breakSeconds,
+            AccumulatedSeconds = 0,
+            RunningSinceUtc = null,
+            BreakEndsAtUtc = nowUtc.AddSeconds(breakSeconds)
+        };
+
+        return result;
     }
 
     /// <summary>Dừng tay. Đang làm việc thì trả về số phút trọn vẹn đã làm (0 phút thì null — không ghi gì).</summary>

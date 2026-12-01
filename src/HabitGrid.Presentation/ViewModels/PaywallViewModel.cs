@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HabitGrid.Core.Domain.Monetization;
 using HabitGrid.Presentation.Services;
@@ -22,7 +23,7 @@ public sealed record PaywallPlan(PlusPlan Plan, string Price, bool HasTrial, boo
 /// </summary>
 public sealed partial class PaywallViewModel : ObservableObject
 {
-    /// <summary>Giá tham khảo khi Store không trả giá; hiển thị kèm nhãn "tham khảo". Theo bảng giá v3 (49.000 / 199.000 / 299.000 ₫); giá thật đặt trong Partner Center.</summary>
+    /// <summary>Giá tham khảo nội địa Việt Nam khi Store chưa trả giá thật.</summary>
     public static readonly IReadOnlyDictionary<PlusPlan, string> ReferencePrices = new Dictionary<PlusPlan, string>
     {
         [PlusPlan.Monthly] = "49.000 ₫",
@@ -30,13 +31,33 @@ public sealed partial class PaywallViewModel : ObservableObject
         [PlusPlan.Lifetime] = "299.000 ₫"
     };
 
-    private readonly PlusService _plus;
+    /// <summary>Giá tham khảo USD ($) cho thị trường quốc tế / khi chọn English, Nhật, Hàn.</summary>
+    public static readonly IReadOnlyDictionary<PlusPlan, string> UsdReferencePrices = new Dictionary<PlusPlan, string>
+    {
+        [PlusPlan.Monthly] = "$2.99",
+        [PlusPlan.Yearly] = "$19.99",
+        [PlusPlan.Lifetime] = "$29.99"
+    };
 
-    public PaywallViewModel(PlusService plus, PaywallSource source)
+    private readonly PlusService _plus;
+    private readonly string _language;
+
+    public PaywallViewModel(PlusService plus, PaywallSource source, string? language = null)
     {
         _plus = plus ?? throw new ArgumentNullException(nameof(plus));
         Source = source;
+        _language = string.IsNullOrWhiteSpace(language)
+            ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName
+            : language.Trim().ToLowerInvariant();
     }
+
+    public IReadOnlyDictionary<PlusPlan, string> ActiveReferencePrices =>
+        ReferencePricesFor(_language);
+
+    public static IReadOnlyDictionary<PlusPlan, string> ReferencePricesFor(string? language) =>
+        string.Equals(language?.Trim(), "vi", StringComparison.OrdinalIgnoreCase)
+            ? ReferencePrices
+            : UsdReferencePrices;
 
     public PaywallSource Source { get; }
 
@@ -82,15 +103,16 @@ public sealed partial class PaywallViewModel : ObservableObject
         PricesAreReference = products.Count == 0 || products.Any(p => p.IsReferencePrice);
         HasStoreProducts = products.Count > 0;
 
-        var monthly = Make(PlusPlan.Monthly, byPlan, false, null);
-        var yearlyPrice = byPlan.TryGetValue(PlusPlan.Yearly, out var yearlyProduct) ? yearlyProduct.Price : ReferencePrices[PlusPlan.Yearly];
+        var refs = ActiveReferencePrices;
+        var monthly = Make(PlusPlan.Monthly, byPlan, false, null, refs);
+        var yearlyPrice = byPlan.TryGetValue(PlusPlan.Yearly, out var yearlyProduct) ? yearlyProduct.Price : refs[PlusPlan.Yearly];
 
         // "Tiết kiệm x%" tính từ chính giá đang hiện (trước đây cố định 44%, sai khi đổi giá); không đọc được giá thì không ghi.
         Plans =
         [
             monthly,
-            Make(PlusPlan.Yearly, byPlan, true, HabitGrid.Core.Domain.Monetization.PlusPricing.YearlySavePercent(monthly.Price, yearlyPrice)),
-            Make(PlusPlan.Lifetime, byPlan, false, null)
+            Make(PlusPlan.Yearly, byPlan, true, HabitGrid.Core.Domain.Monetization.PlusPricing.YearlySavePercent(monthly.Price, yearlyPrice), refs),
+            Make(PlusPlan.Lifetime, byPlan, false, null, refs)
         ];
         OnPropertyChanged(nameof(Plans));
         OnPropertyChanged(nameof(StoreAvailable));
@@ -148,10 +170,15 @@ public sealed partial class PaywallViewModel : ObservableObject
         }
     }
 
-    private static PaywallPlan Make(PlusPlan plan, IReadOnlyDictionary<PlusPlan, PlusProduct> byPlan, bool best, int? save) =>
+    private static PaywallPlan Make(
+        PlusPlan plan,
+        IReadOnlyDictionary<PlusPlan, PlusProduct> byPlan,
+        bool best,
+        int? save,
+        IReadOnlyDictionary<PlusPlan, string> refs) =>
         byPlan.TryGetValue(plan, out var product)
             ? new PaywallPlan(plan, product.Price, product.HasTrial, best, save, product.TrialDays)
             // Giá tham khảo không bao giờ kèm "dùng thử": chỉ Store mới biết add-on có bật dùng thử hay không
             // (ghi dùng thử mà không có là mô tả sai, vi phạm chính sách 10.8.4 của Store).
-            : new PaywallPlan(plan, ReferencePrices[plan], HasTrial: false, best, save);
+            : new PaywallPlan(plan, refs[plan], HasTrial: false, best, save);
 }

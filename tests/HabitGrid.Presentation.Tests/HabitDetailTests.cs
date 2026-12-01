@@ -148,4 +148,38 @@ public class HabitDetailTests
         await vm.LoadAsync();
         vm.Items.Should().HaveCount(2);
     }
+
+    [Fact]
+    public async Task ToggleToday_TogglesCheckInAndUpdatesIsTodayDone()
+    {
+        using var f = new AppFixture();
+        var h = await f.AddAsync("Thử thách", startDaysAgo: 10);
+        var vm = NewVm(f);
+
+        await vm.LoadAsync(h.Id);
+        vm.IsTodayDone.Should().BeFalse();
+
+        var ok = await vm.ToggleTodayAsync();
+        ok.Should().BeTrue();
+        vm.IsTodayDone.Should().BeTrue();
+        vm.TotalDone.Should().Be(1);
+
+        var ok2 = await vm.ToggleTodayAsync();
+        ok2.Should().BeTrue();
+        vm.IsTodayDone.Should().BeFalse();
+        vm.TotalDone.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Load_ComputesTotalQuantity_ForDurationAndCountHabits()
+    {
+        using var f = new AppFixture();
+        var dur = await f.AddAsync("Thiền", HabitKind.Duration, target: 30, startDaysAgo: 10);
+        await f.LogAsync(dur, AppFixture.Today.AddDays(-1), 45);
+        await f.LogAsync(dur, AppFixture.Today, 30);
+
+        var vm = NewVm(f);
+        await vm.LoadAsync(dur.Id);
+        vm.TotalQuantity.Should().Be("1h 15m");
+    }
 }

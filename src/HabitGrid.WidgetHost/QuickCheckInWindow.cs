@@ -21,6 +21,7 @@ public sealed class QuickCheckInWindow : Window
     private readonly TextBlock _placeholder = new() { IsHitTestVisible = false };
     private readonly StackPanel _list = new();
     private readonly TextBlock _hint = new() { FontSize = 11 };
+    private readonly Border _divider = new() { Height = 1, Margin = new Thickness(0, 6, 0, 6) };
     private readonly Border _root = new() { CornerRadius = new CornerRadius(20), Padding = new Thickness(14) };
     private IReadOnlyList<QuickItem> _shown = [];
     private int _selected;
@@ -63,7 +64,7 @@ public sealed class QuickCheckInWindow : Window
 
         var stack = new StackPanel();
         stack.Children.Add(inputHost);
-        stack.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6), Background = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)) });
+        stack.Children.Add(_divider);
         stack.Children.Add(new ScrollViewer { Content = _list, MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         _hint.Margin = new Thickness(4, 8, 0, 0);
         stack.Children.Add(_hint);
@@ -93,6 +94,9 @@ public sealed class QuickCheckInWindow : Window
     }
 
     public void ApplyTheme(bool dark) => _dark = dark;
+
+    /// <summary>Chế độ Kín đáo toàn cục: che tên thói quen trên Quick Check-in.</summary>
+    public bool GlobalDiscreet { get; set; }
 
     /// <summary>Nạp dữ liệu mới nhất rồi hiện cửa sổ giữa màn hình có con trỏ và đặt focus vào ô lọc.</summary>
     public async Task PresentAsync(DateOnly today)
@@ -131,13 +135,14 @@ public sealed class QuickCheckInWindow : Window
 
     private void Render()
     {
-        var fore = _dark ? Brushes.White : new SolidColorBrush(Color.FromRgb(30, 30, 40));
-        var sub = new SolidColorBrush(_dark ? Color.FromArgb(160, 255, 255, 255) : Color.FromArgb(150, 30, 30, 40));
-        _root.Background = new SolidColorBrush(_dark ? Color.FromArgb(246, 26, 26, 36) : Color.FromArgb(248, 250, 250, 252));
-        _root.BorderBrush = new SolidColorBrush(_dark ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0));
+        var fore = WidgetStyle.Brush(_dark ? WidgetStyle.TextPrimaryDark : WidgetStyle.TextPrimaryLight);
+        var sub = WidgetStyle.Brush(_dark ? WidgetStyle.TextSecondaryDark : WidgetStyle.TextSecondaryLight);
+        _root.Background = WidgetStyle.SurfaceGradient(_dark);
+        _root.BorderBrush = WidgetStyle.SurfaceRimBrush(_dark);
         _root.BorderThickness = new Thickness(1);
+        _divider.Background = WidgetStyle.CardBorderBrush(_dark);
         _filter.Foreground = fore;
-        _filter.CaretBrush = fore;
+        _filter.CaretBrush = WidgetStyle.Brush(_dark ? WidgetStyle.AccentMint : WidgetStyle.TealLight);
         _placeholder.Text = HostText.QuickPlaceholder;
         _placeholder.Foreground = sub;
         _placeholder.Visibility = string.IsNullOrEmpty(_filter.Text) ? Visibility.Visible : Visibility.Collapsed;
@@ -179,7 +184,7 @@ public sealed class QuickCheckInWindow : Window
 
         var name = new TextBlock
         {
-            Text = item.Name,
+            Text = WidgetStyle.MaskName(item.Name, item.Habit.IsDiscreet, GlobalDiscreet),
             FontSize = 15,
             Foreground = item.IsDone || item.IsSkipped ? sub : fore,
             TextDecorations = item.IsDone ? TextDecorations.Strikethrough : null,
@@ -209,8 +214,12 @@ public sealed class QuickCheckInWindow : Window
             Padding = new Thickness(8, 7, 8, 7),
             Child = row,
             Cursor = Cursors.Hand,
+            BorderThickness = new Thickness(selected ? 1 : 0),
+            BorderBrush = selected
+                ? new SolidColorBrush(Color.FromArgb(_dark ? (byte)0x80 : (byte)0x66, accent.R, accent.G, accent.B))
+                : Brushes.Transparent,
             Background = selected
-                ? new SolidColorBrush(Color.FromArgb(_dark ? (byte)45 : (byte)30, accent.R, accent.G, accent.B))
+                ? new SolidColorBrush(Color.FromArgb(_dark ? (byte)0x30 : (byte)0x22, accent.R, accent.G, accent.B))
                 : Brushes.Transparent
         };
 

@@ -15,6 +15,9 @@ public sealed class MiniWeek : UserControl
     public static readonly DependencyProperty ColorHueProperty =
         DependencyProperty.Register(nameof(ColorHue), typeof(string), typeof(MiniWeek), new PropertyMetadata("#8B5CF6", OnChanged));
 
+    public static readonly DependencyProperty EndDateProperty =
+        DependencyProperty.Register(nameof(EndDate), typeof(DateOnly), typeof(MiniWeek), new PropertyMetadata(default(DateOnly), OnChanged));
+
     private const double Cell = 10;
     private readonly StackPanel _panel = new() { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
 
@@ -37,6 +40,12 @@ public sealed class MiniWeek : UserControl
         set => SetValue(ColorHueProperty, value);
     }
 
+    public DateOnly EndDate
+    {
+        get => (DateOnly)GetValue(EndDateProperty);
+        set => SetValue(EndDateProperty, value);
+    }
+
     private static void OnChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((MiniWeek)d).Rebuild();
 
     private void Rebuild()
@@ -44,10 +53,12 @@ public sealed class MiniWeek : UserControl
         _panel.Children.Clear();
         var statuses = Statuses ?? [];
         var color = Ui.ParseColor(ColorHue, Microsoft.UI.Colors.Gray);
+        var endDate = EndDate != default ? EndDate : DateOnly.FromDateTime(DateTime.Today);
 
         for (var i = 0; i < 7; i++)
         {
             var status = i < statuses.Count ? statuses[i] : DayStatus.None;
+            var day = endDate.AddDays(i - 6);
             var cell = new Rectangle
             {
                 Width = Cell,
@@ -59,9 +70,21 @@ public sealed class MiniWeek : UserControl
                 Stroke = i == 6 ? new SolidColorBrush(color) : null,
                 StrokeThickness = i == 6 ? 1.5 : 0
             };
+
+            var dateLabel = day.ToDateTime(TimeOnly.MinValue).ToString("ddd, d MMM", Ui.CurrentCulture);
+            ToolTipService.SetToolTip(cell, $"{dateLabel} · {StatusLabel(status)}");
             _panel.Children.Add(cell);
         }
     }
+
+    private static string StatusLabel(DayStatus status) => status switch
+    {
+        DayStatus.Done => Ui.T("history.status.completed"),
+        DayStatus.Partial => Ui.T("history.status.partial"),
+        DayStatus.Skipped => Ui.T("history.status.rest"),
+        DayStatus.Frozen => Ui.T("history.status.frozen"),
+        _ => Ui.T("history.status.missed")
+    };
 
     private static Brush FillFor(DayStatus status, Windows.UI.Color color) => status switch
     {

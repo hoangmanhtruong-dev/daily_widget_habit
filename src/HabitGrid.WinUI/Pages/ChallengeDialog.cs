@@ -80,7 +80,7 @@ public static class ChallengeDialog
             });
         }
 
-        dialog = new ContentDialog
+        dialog = HabitGrid.WinUI.Controls.Studio.StudioDialogs.ApplyTheme(new ContentDialog
         {
             XamlRoot = root,
             Title = Ui.T("challenge.title"),
@@ -88,7 +88,7 @@ public static class ChallengeDialog
             PrimaryButtonText = Ui.T("challenge.start"),
             CloseButtonText = Ui.T("plus.close"),
             DefaultButton = ContentDialogButton.Primary
-        };
+        });
         AutomationProperties.SetName(dialog, Ui.T("challenge.title"));
 
         dialog.PrimaryButtonClick += async (_, args) =>

@@ -4,129 +4,318 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:HabitGrid.WinUI"
     xmlns:controls="using:HabitGrid.WinUI.Controls"
+    xmlns:studio="using:HabitGrid.WinUI.Controls.Studio"
     xmlns:vm="using:HabitGrid.Presentation.ViewModels"
     NavigationCacheMode="Required">
 
     <Page.Resources>
-        <!-- Lưới thẻ tự co giãn 1–5 cột theo bề rộng -->
-        <UniformGridLayout x:Key="CardLayout" MinItemWidth="228" MinItemHeight="176"
-                           MinRowSpacing="14" MinColumnSpacing="14" ItemsStretch="Fill" />
+        <!-- Graphite Teal Bento continuous 2-column grid of HabitCards -->
+        <UniformGridLayout x:Key="CardLayout" MinItemWidth="210" MinItemHeight="132"
+                           MinRowSpacing="12" MinColumnSpacing="12" MaximumRowsOrColumns="2" ItemsStretch="Fill" />
+
+        <ThemeShadow x:Key="BentoShadow" />
 
         <DataTemplate x:Key="CardTemplate" x:DataType="vm:HabitTodayItem">
             <controls:HabitCard Item="{x:Bind}" />
-        </DataTemplate>
-
-        <DataTemplate x:Key="GroupTemplate" x:DataType="vm:TodayGroup">
-            <StackPanel>
-                <TextBlock Text="{x:Bind local:Ui.GroupTitle(TimeOfDay)}" Style="{StaticResource SectionHeader}" />
-                <ItemsRepeater ItemsSource="{x:Bind Items}" ItemTemplate="{StaticResource CardTemplate}"
-                               Layout="{StaticResource CardLayout}" />
-            </StackPanel>
         </DataTemplate>
     </Page.Resources>
 
     <Grid>
         <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto">
-            <StackPanel Padding="30,8,34,40" Spacing="0">
+            <StackPanel x:Name="BentoCanvas" MaxWidth="1180" Padding="18,12,18,28" Spacing="16">
 
-                <!-- Đầu trang -->
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,4,0,0">
-                    <StackPanel Spacing="2">
-                        <TextBlock x:Name="GreetingText" Style="{StaticResource DisplayTextStyle}" />
-                        <TextBlock x:Name="DateText" Style="{StaticResource BodySecondaryTextStyle}" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <Button x:Name="BackToTodayButton" Style="{StaticResource GhostButtonStyle}" Visibility="Collapsed"
-                                Click="OnBackToToday" />
-                        <Button x:Name="StackButton" Style="{StaticResource GhostButtonStyle}" Click="OnStackClick">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="⚡" />
-                                <TextBlock x:Name="StackButtonText" />
+                <!-- Subtle inline vacation pill (when active) -->
+                <Border x:Name="VacationPill" Visibility="Collapsed" Style="{StaticResource BentoModuleBorder}"
+                        Padding="12,8" BorderBrush="{StaticResource BorderActiveBrush}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock x:Name="VacationPillText" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <Button Grid.Column="1" x:Name="VacationEndButton" Style="{StaticResource MonochromePillButton}"
+                                Click="OnVacationEndClick" />
+                    </Grid>
+                </Border>
+
+                <!-- ZONE 1: Responsive Top Hero Bento Row (3*:6*:3* wide -> 1*:1* + full-width Week Rhythm <1060) -->
+                <Grid x:Name="HeroRow" ColumnSpacing="16" RowSpacing="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="6*" />
+                        <ColumnDefinition Width="3*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Module 1: Daily Ring & Habit Strength -->
+                    <Border x:Name="HeroProgressCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource BentoModuleBorder}"
+                            Shadow="{StaticResource BentoShadow}" Translation="0,0,8"
+                            MinHeight="110" Padding="14,12">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                            <Grid x:Name="DailyRingHost" Width="62" Height="62" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                                <TextBlock x:Name="HeroRingLabel" Text="DAILY PROGRESS" Style="{StaticResource SectionHeaderStyle}" />
+                                <TextBlock x:Name="HeroCountText" Text="0 / 0" FontSize="22"
+                                           Typography.NumeralAlignment="Tabular"
+                                           FontFamily="{StaticResource UiVariableFont}" FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                <controls:WrapPanel HorizontalSpacing="8" VerticalSpacing="2">
+                                    <TextBlock x:Name="HeroStrengthText" Text="Strength 0%" FontSize="12"
+                                               Typography.NumeralAlignment="Tabular"
+                                               Foreground="{StaticResource AccentBrandBrush}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="HeroStreakText" Text="🔥 0d" FontSize="12"
+                                               Typography.NumeralAlignment="Tabular"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                </controls:WrapPanel>
                             </StackPanel>
-                        </Button>
-                        <Button x:Name="CustomizeButton" Style="{StaticResource GhostButtonStyle}" Click="OnCustomizeClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE771;" FontSize="14" />
-                                <TextBlock x:Name="CustomizeButtonText" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Module 2: 7-Day Rhythm Strip -->
+                    <Border x:Name="HeroWeekCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource BentoModuleBorder}"
+                            Shadow="{StaticResource BentoShadow}" Translation="0,0,8"
+                            MinHeight="110" Padding="14,10">
+                        <Grid RowDefinitions="Auto,*">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                                <TextBlock x:Name="DateText" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" x:Name="BackToTodayButton" Visibility="Collapsed"
+                                        Style="{StaticResource MonochromePillButton}" Padding="8,2" MinHeight="24"
+                                        FontSize="11" Click="OnBackToToday" />
+                            </Grid>
+                            <controls:WeekStrip Grid.Row="1" x:Name="Strip" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Module 3: Next Up Focus Sprint (Single Prominent Teal CTA on Today) -->
+                    <Border x:Name="HeroFocusCard" Grid.Row="0" Grid.Column="2" Style="{StaticResource BentoModuleBorder}"
+                            Shadow="{StaticResource BentoShadow}" Translation="0,0,8"
+                            MinHeight="110" Padding="14,12">
+                        <Grid RowDefinitions="Auto,*,Auto">
+                            <TextBlock x:Name="NextSprintLabel" Text="FOCUS" Style="{StaticResource SectionHeaderStyle}" />
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,4,0,6">
+                                <TextBlock x:Name="NextSprintIcon" Text="⏱" FontSize="16" VerticalAlignment="Center" />
+                                <TextBlock x:Name="NextSprintTitle" Text="Deep Focus" FontSize="14"
+                                           FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </StackPanel>
-                        </Button>
-                    </StackPanel>
+                            <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="NextSprintMeta" Text="25m · Flowmodoro" FontSize="12"
+                                           Typography.NumeralAlignment="Tabular"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" x:Name="StartSprintButton" Style="{StaticResource PrimaryCtaStyle}"
+                                        Padding="14,6" MinHeight="32" FontSize="12"
+                                        Click="OnStartNextSprintClick" />
+                            </Grid>
+                        </Grid>
+                    </Border>
                 </Grid>
 
-                <!-- Đang tạm nghỉ -->
-                <InfoBar x:Name="VacationBar" Severity="Success" IsOpen="False" IsClosable="False" Margin="0,12,0,0">
-                    <InfoBar.ActionButton>
-                        <Button x:Name="VacationEndButton" Click="OnVacationEndClick" />
-                    </InfoBar.ActionButton>
-                </InfoBar>
+                <!-- Graphite Teal Gentle Recovery Strip (Never Miss Twice, with explicit Success / Error+Retry state) -->
+                <Border x:Name="RepairCard" Visibility="Collapsed" CornerRadius="16" Padding="14,10"
+                        Background="{StaticResource BentoModuleBrush}"
+                        Shadow="{StaticResource BentoShadow}" Translation="0,0,8"
+                        BorderBrush="#38F59E0B" BorderThickness="1">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                        <Border x:Name="RepairIconBox" Width="32" Height="32" CornerRadius="10" Background="#1CF59E0B"
+                                BorderBrush="#38F59E0B" BorderThickness="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="RepairIconText" Text="🩹" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock x:Name="RepairTitleText" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <Border x:Name="RepairHabitBadgeWrap" CornerRadius="6" Padding="6,1" Background="#1CF59E0B" VerticalAlignment="Center">
+                                    <TextBlock x:Name="RepairHabitBadge" FontSize="10.5" FontWeight="SemiBold"
+                                               Foreground="#FBBF24" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="RepairMessageText" FontSize="12"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="WrapWholeWords" />
+                        </StackPanel>
+                        <Button Grid.Column="2" x:Name="RepairActionButton" VerticalAlignment="Center"
+                                Style="{StaticResource MonochromePillButton}"
+                                CornerRadius="10" Padding="12,6" MinHeight="32"
+                                BorderBrush="#55F59E0B"
+                                FontSize="12" FontWeight="SemiBold"
+                                Click="OnRepairActionClick" />
+                        <Button Grid.Column="3" x:Name="RepairDismissButton" Width="28" Height="28" Padding="0"
+                                CornerRadius="8" Background="Transparent" BorderThickness="0"
+                                VerticalAlignment="Center" Click="OnRepairDismissClick">
+                            <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{StaticResource TextMutedBrush}" />
+                        </Button>
+                    </Grid>
+                </Border>
 
-                <!--
-                    Các khối tùy biến được (ẩn/hiện, đổi thứ tự qua nút Tùy chỉnh) nằm trong lưới Bento v3: dải tuần 3 cột + tâm trạng 1 cột,
-                    hàng Mochi (Mochi 2 + chuỗi 1 + Focus nhanh 1), các khối còn lại 2 hoặc 4 cột. Độ rộng từng khối đặt trong TodayPage.Dashboard.cs.
-                -->
-                <controls:BentoGrid x:Name="Dashboard" Margin="0,18,0,8">
-                    <StackPanel x:Name="SecWeek">
-                        <controls:WeekStrip x:Name="Strip" />
-                    </StackPanel>
-                    <StackPanel x:Name="SecMood">
-                        <controls:MoodBar x:Name="Mood" />
-                    </StackPanel>
-                    <StackPanel x:Name="SecRecap">
-                        <controls:WeeklyCardStrip x:Name="Weekly" />
-                    </StackPanel>
-                    <StackPanel x:Name="SecRoutines">
-                        <controls:RoutineStrip x:Name="Routines" />
-                    </StackPanel>
-                    <StackPanel x:Name="SecChallenges">
-                        <controls:ChallengeStrip x:Name="Challenges" />
-                    </StackPanel>
-                    <StackPanel x:Name="SecHero">
-                        <Grid ColumnDefinitions="2*,*,*" ColumnSpacing="16">
-                            <controls:HeroTile x:Name="Hero" />
-                            <controls:StreakTile x:Name="StreakBox" Grid.Column="1" />
-                            <controls:QuickFocusTile x:Name="QuickFocus" Grid.Column="2" />
-                        </Grid>
-                    </StackPanel>
-                </controls:BentoGrid>
+                <!-- ZONE 2 & ZONE 3: Responsive 12 / 8 / 4 Studio Body (8*:4* >=1200 | 5*:3* 960-1199 | 1-col <960) -->
+                <Grid x:Name="BodyGrid" ColumnSpacing="16" RowSpacing="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="LeftBodyCol" Width="8*" />
+                        <ColumnDefinition x:Name="RightStackCol" Width="4*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <!-- Thẻ thói quen theo khung giờ -->
-                <ItemsControl ItemsSource="{x:Bind ViewModel.Groups}" ItemTemplate="{StaticResource GroupTemplate}" />
+                    <!-- LEFT / TOP MAIN ZONE: Habit Board -->
+                    <StackPanel x:Name="HabitBoardStack" Grid.Row="0" Grid.Column="0" Spacing="10">
+                        <!-- Responsive Filter & View Switcher Toolbar (wraps cleanly instead of colliding) -->
+                        <controls:WrapPanel x:Name="ToolbarWrap" HorizontalSpacing="10" VerticalSpacing="8">
+                            <ContentControl x:Name="FilterBarHost" HorizontalContentAlignment="Stretch" IsTabStop="False" VerticalAlignment="Center" />
+                            <Border x:Name="ViewSwitcherBar" Style="{StaticResource SubHubSegmentedBar}" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <Button x:Name="ViewTileBtn" Padding="8,5" MinWidth="32" MinHeight="30" CornerRadius="8" BorderThickness="0"
+                                            IsTabStop="True" UseSystemFocusVisuals="True" Click="OnViewTileClick" />
+                                    <Button x:Name="ViewCompactBtn" Padding="8,5" MinWidth="32" MinHeight="30" CornerRadius="8" BorderThickness="0"
+                                            IsTabStop="True" UseSystemFocusVisuals="True" Click="OnViewCompactClick" />
+                                    <Button x:Name="ViewMatrixBtn" Padding="8,5" MinWidth="32" MinHeight="30" CornerRadius="8" BorderThickness="0"
+                                            IsTabStop="True" UseSystemFocusVisuals="True" Click="OnViewMatrixClick" />
+                                </StackPanel>
+                            </Border>
+                        </controls:WrapPanel>
 
-                <!-- Không cần hôm nay -->
-                <StackPanel x:Name="NotTodayPanel" Visibility="Collapsed">
-                    <ToggleButton x:Name="NotTodayToggle" Style="{StaticResource ChipStyle}" HorizontalAlignment="Left"
-                                  Margin="0,24,0,12" Click="OnNotTodayToggle" />
-                    <ItemsRepeater x:Name="NotTodayRepeater" ItemsSource="{x:Bind ViewModel.NotToday}"
-                                   ItemTemplate="{StaticResource CardTemplate}" Layout="{StaticResource CardLayout}"
-                                   Visibility="Collapsed" Opacity="0.55" />
-                </StackPanel>
+                        <!-- Habits Bento Host -->
+                        <StackPanel x:Name="HabitsHost" Spacing="8">
+                            <ItemsRepeater x:Name="GroupsControl" ItemsSource="{x:Bind FlatHabits}"
+                                           ItemTemplate="{StaticResource CardTemplate}" Layout="{StaticResource CardLayout}" />
+                            <StackPanel x:Name="StudioViewHost" Spacing="8" Visibility="Collapsed" />
 
-                <!-- Trạng thái trống -->
-                <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" HorizontalAlignment="Center"
-                            Margin="0,48,0,0" Spacing="10" MaxWidth="440">
-                    <TextBlock Text="🐣" FontSize="72" HorizontalAlignment="Center" />
-                    <TextBlock x:Name="EmptyTitle" Style="{StaticResource TitleDisplayTextStyle}" HorizontalAlignment="Center" />
-                    <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center"
-                               Style="{StaticResource BodySecondaryTextStyle}" />
-                    <Button x:Name="EmptyAddButton" Style="{StaticResource GradientButtonStyle}" Click="OnAddClick"
-                            HorizontalAlignment="Center" Margin="0,10,0,0" />
-                </StackPanel>
+                            <Border x:Name="FilterEmptyPanel" Visibility="Collapsed" Style="{StaticResource BentoModuleBorder}" Padding="20,24">
+                                <TextBlock x:Name="FilterEmptyText" HorizontalAlignment="Center"
+                                           Style="{StaticResource BodySecondaryTextStyle}" TextAlignment="Center" />
+                            </Border>
+
+                            <!-- Subtle Monochrome All-Done Bento Capsule (Zero loud gradient) -->
+                            <Border x:Name="CelebrationPanel" Visibility="Collapsed" Style="{StaticResource BentoModuleBorder}"
+                                    BorderBrush="{StaticResource BorderActiveBrush}" Padding="16,14">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource AccentTintBrush}">
+                                        <TextBlock Text="✓" FontSize="18" FontWeight="Bold" Foreground="{StaticResource AccentBrandBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="CelebrationTitle" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="CelebrationSubtitle" FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button x:Name="CelebrationShareButton" Grid.Column="2" VerticalAlignment="Center"
+                                            Style="{StaticResource MonochromePillButton}" Click="OnShareStreakClick" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Collapsible Not Scheduled Today -->
+                            <StackPanel x:Name="NotTodayPanel" Visibility="Collapsed">
+                                <ToggleButton x:Name="NotTodayToggle" Style="{StaticResource ChipStyle}" HorizontalAlignment="Left"
+                                              Margin="0,10,0,8" Click="OnNotTodayToggle" />
+                                <ItemsRepeater x:Name="NotTodayRepeater" ItemsSource="{x:Bind ViewModel.NotToday}"
+                                               ItemTemplate="{StaticResource CardTemplate}" Layout="{StaticResource CardLayout}"
+                                               Visibility="Collapsed" Opacity="0.55" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <controls:SuggestedHabitsCard x:Name="SuggestedHabits" Visibility="Collapsed" />
+                    </StackPanel>
+
+                    <!-- RIGHT / LOWER CONTEXT STACK: Top 3 Priorities -> 12-Week Mini Heatmap -> Buddy Capsule -->
+                    <StackPanel x:Name="RightContextStack" Grid.Row="0" Grid.Column="1" Spacing="12">
+
+                        <!-- Module A: Today's Top 3 Priorities (Linear-style borderless numbered capture, max 3) -->
+                        <Border x:Name="Top3Card" Style="{StaticResource BentoModuleBorder}"
+                                Shadow="{StaticResource BentoShadow}" Translation="0,0,8" Padding="14,12">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock x:Name="PrioritiesTitle" Text="TODAY'S TOP 3" Style="{StaticResource SectionHeaderStyle}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" x:Name="PrioritiesCountText" Text="0 / 3" FontSize="12"
+                                               Typography.NumeralAlignment="Tabular"
+                                               FontFamily="{StaticResource UiVariableFont}"
+                                               Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <StackPanel x:Name="PriorityList" Spacing="6" />
+                                <Grid x:Name="PriorityInputRow" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
+                                    <TextBlock x:Name="NextPriorityIndex" Text="01" FontSize="11"
+                                               Typography.NumeralAlignment="Tabular"
+                                               FontFamily="{StaticResource UiVariableFont}"
+                                               Foreground="{StaticResource TextMutedBrush}" Opacity="0.7"
+                                               VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" x:Name="PriorityInput" BorderThickness="0,0,0,1"
+                                             BorderBrush="{StaticResource StrokeSubtleBrush}"
+                                             Background="Transparent" Padding="2,4" FontSize="13"
+                                             KeyDown="OnPriorityKeyDown" />
+                                    <Button Grid.Column="2" x:Name="PriorityAddBtn" Content="+"
+                                            Style="{StaticResource MonochromePillButton}" Padding="0"
+                                            Width="26" Height="26" MinWidth="26" MinHeight="26" CornerRadius="13"
+                                            FontSize="13" Click="OnPriorityAddClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Module B: 12-Week Mini Life Heatmap -->
+                        <controls:TodayHeatmapCard x:Name="TodayHeatmap" />
+
+                        <!-- Module C: Concise Buddy Status Capsule (explicit text mood label + emoji) -->
+                        <Border x:Name="BuddyCapsule" Style="{StaticResource BentoModuleBorder}"
+                                Shadow="{StaticResource BentoShadow}" Translation="0,0,8" Padding="14,12">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <Border Width="40" Height="40" CornerRadius="10" Background="{StaticResource Surface2Brush}"
+                                            BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1">
+                                        <controls:MochiSpriteView x:Name="BuddySprite" Width="32" Height="32" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock x:Name="BuddyNameText" Text="Mochi" FontSize="14"
+                                                   FontFamily="{StaticResource UiVariableFont}" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock x:Name="BuddyLevelText" Text="Lv. 1 · 0 XP" FontSize="12"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Border Grid.Column="2" CornerRadius="8" Padding="8,4" VerticalAlignment="Center"
+                                            Background="{StaticResource Surface2Brush}"
+                                            BorderBrush="{StaticResource StrokeSubtleBrush}" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <TextBlock x:Name="BuddyMoodEmoji" Text="✨" FontSize="13" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="BuddyMoodText" Text="Happy" FontSize="11.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                                <controls:MoodBar x:Name="Mood" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Hoàn tác + gợi ý ghép thói quen + lỗi: viên thuốc nổi giữa đáy. -->
-        <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" MaxWidth="460" Margin="16,0,16,20" Spacing="8">
-            <InfoBar x:Name="StackBar" Severity="Informational" IsClosable="True" IsOpen="False" CornerRadius="19">
-                <InfoBar.ActionButton>
-                    <Button x:Name="StackDoNowButton" Click="OnStackDoNowClick" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-            <InfoBar x:Name="UndoBar" Severity="Success" IsClosable="True" IsOpen="False" CornerRadius="19">
-                <InfoBar.ActionButton>
-                    <Button x:Name="UndoButton" Click="OnUndoClick" />
-                </InfoBar.ActionButton>
-            </InfoBar>
-            <InfoBar x:Name="ErrorBar" Severity="Warning" IsClosable="True" IsOpen="False" CornerRadius="19" />
+        <!-- Empty state -->
+        <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Spacing="10" MaxWidth="420" Padding="32">
+            <TextBlock Text="✦" FontSize="48" Foreground="{StaticResource AccentBrandBrush}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="EmptyTitle" Style="{StaticResource TitleDisplayTextStyle}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center"
+                       Style="{StaticResource BodySecondaryTextStyle}" />
+            <Button x:Name="EmptyAddButton" Style="{StaticResource PrimaryCtaStyle}" Click="OnAddClick"
+                    HorizontalAlignment="Center" Margin="0,8,0,0" />
+        </StackPanel>
+
+        <!-- Floating Graphite Teal Liquid Glass Toast Stack (bottom-right above Footer) -->
+        <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Right" MaxWidth="440" Margin="16,0,20,16" Spacing="8">
+            <studio:StudioToastControl x:Name="StackBar" Severity="Informational" IsClosable="True" IsOpen="False">
+                <studio:StudioToastControl.ActionButton>
+                    <Button x:Name="StackDoNowButton" Click="OnStackDoNowClick" Style="{StaticResource PrimaryCtaStyle}" MinHeight="28" Padding="12,4" FontSize="12" />
+                </studio:StudioToastControl.ActionButton>
+            </studio:StudioToastControl>
+            <studio:StudioToastControl x:Name="UndoBar" Severity="Success" IsClosable="True" IsOpen="False">
+                <studio:StudioToastControl.ActionButton>
+                    <Button x:Name="UndoButton" Click="OnUndoClick" Style="{StaticResource MacSecondaryButtonStyle}" MinHeight="28" Padding="12,4" FontSize="12" />
+                </studio:StudioToastControl.ActionButton>
+            </studio:StudioToastControl>
+            <studio:StudioToastControl x:Name="ErrorBar" Severity="Warning" IsClosable="True" IsOpen="False" />
         </StackPanel>
 
         <controls:ConfettiOverlay x:Name="Confetti" />

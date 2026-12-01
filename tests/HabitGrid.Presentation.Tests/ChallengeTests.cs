@@ -79,7 +79,7 @@ public class ChallengeTests
     public async Task Start_RespectsTheHabitLimit()
     {
         using var f = new AppFixture();
-        for (var i = 0; i < 5; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
+        for (var i = 0; i < FreeEntitlements.FreeMaxActiveHabits; i++) await f.AddAsync($"H{i}", startDaysAgo: 3);
 
         (await Create(f).StartAsync("read10", "A", 30)).Error.Should().Be(ChallengeError.HabitLimit);
     }

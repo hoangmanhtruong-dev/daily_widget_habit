@@ -1,7 +1,25 @@
 <Page
     x:Class="HabitGrid.WinUI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
 
-    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" />
+    <Grid RowDefinitions="Auto,*">
+        <Border Grid.Row="0"
+                Background="{StaticResource HeaderGlassBrush}"
+                BorderBrush="{StaticResource StrokeSubtleBrush}"
+                BorderThickness="0,0,0,1">
+            <Grid x:Name="TocHost"
+                  MaxWidth="1040"
+                  HorizontalAlignment="Stretch"
+                  Padding="24,14,24,12" />
+        </Border>
+
+        <ScrollViewer x:Name="Scroll"
+                      Grid.Row="1"
+                      MaxWidth="1040"
+                      HorizontalAlignment="Stretch"
+                      VerticalScrollBarVisibility="Auto"
+                      Background="Transparent" />
+    </Grid>
 </Page>

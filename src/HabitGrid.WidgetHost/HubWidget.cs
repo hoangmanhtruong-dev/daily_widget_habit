@@ -39,7 +39,32 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
         };
         _rotate.Start();
         Closed += (_, _) => _rotate.Stop();
+
+        var menu = new ContextMenu();
+        var placementItem = new MenuItem();
+        placementItem.Click += async (_, _) =>
+        {
+            if (OnChangePlacement is { } change)
+            {
+                var next = IsIsland ? WidgetPlacementMode.KeepPosition : WidgetPlacementMode.TopCenter;
+                await change(next);
+            }
+        };
+        var openItem = new MenuItem();
+        openItem.Click += (_, _) => OnOpenApp?.Invoke();
+        menu.Items.Add(placementItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(openItem);
+        menu.Opened += (_, _) =>
+        {
+            placementItem.Header = IsIsland ? HostText.MenuFloatFreely : HostText.MenuPinTopCenter;
+            openItem.Header = HostText.PanelOpenApp;
+        };
+        ContextMenu = menu;
     }
+
+    /// <summary>Gọi khi người dùng chuyển nhanh giữa Dynamic Island (giữa mép trên) và thả nổi tự do.</summary>
+    public Func<WidgetPlacementMode, Task>? OnChangePlacement { get; set; }
 
     /// <summary>Gọi khi người dùng bấm một việc (bật/tắt, hoặc +1 với thói quen đếm).</summary>
     public Func<QuickItem, Task>? OnToggle { get; set; }
@@ -49,6 +74,13 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
     /// <summary>Gọi khi người dùng bấm toggle một Quick To-Do.</summary>
     public Func<HabitGrid.Core.Domain.QuickTodo, Task>? OnToggleQuickTodo { get; set; }
+
+    /// <summary>Chế độ Kín đáo toàn cục: che tên thói quen trên Hub / Dynamic Island.</summary>
+    public bool GlobalDiscreet { get; set; }
+
+    private string DisplayName(QuickItem item) => WidgetStyle.MaskName(item.Name, item.Habit.IsDiscreet, GlobalDiscreet);
+
+    private string DisplayName(string rawName, bool isDiscreetHabit = false) => WidgetStyle.MaskName(rawName, isDiscreetHabit, GlobalDiscreet);
 
     public Func<DateTime> Now { get; set; } = () => DateTime.Now;
 
@@ -84,6 +116,8 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
     protected override bool CenterAnchored => IsIsland;
 
+    protected override bool NotchTopAttached => IsIsland;
+
     // Island: rê chuột vào là mở nhanh (hơi trễ để lướt qua mép trên không bật nhầm), rời đi thì thu lại sau nửa giây.
     protected override TimeSpan HoverDelay => IsIsland ? TimeSpan.FromMilliseconds(140) : base.HoverDelay;
 
@@ -91,12 +125,12 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
     protected override bool HasHoverLevel => IsIsland;
 
-    // Màu nền Island theo nội dung: xanh lục khi xong hết, hổ phách khi sắp mất chuỗi, xanh ngọc khi Focus, xanh dương khi nghỉ giải lao.
-    private static readonly Color TintDone = Color.FromArgb(0xF0, 0x0C, 0x22, 0x18);
-    private static readonly Color TintRisk = Color.FromArgb(0xF0, 0x26, 0x1D, 0x07);
-    private static readonly Color TintFocus = Color.FromArgb(0xF0, 0x08, 0x26, 0x2A);
-    private static readonly Color TintBreak = Color.FromArgb(0xF0, 0x0B, 0x17, 0x30);
-    private static readonly Color TintReminder = Color.FromArgb(0xF0, 0x1D, 0x15, 0x38);
+    // Màu nền Island theo nội dung (Graphite Teal Bento 6.0): xanh ngọc khi xong hết/Focus, hổ phách khi sắp mất chuỗi, xanh dương khi nghỉ.
+    private static readonly Color TintDone = Color.FromArgb(0xEE, 0x11, 0x2A, 0x32);
+    private static readonly Color TintRisk = Color.FromArgb(0xEE, 0x26, 0x23, 0x28);
+    private static readonly Color TintFocus = Color.FromArgb(0xEE, 0x11, 0x28, 0x3B);
+    private static readonly Color TintBreak = Color.FromArgb(0xEE, 0x13, 0x24, 0x3C);
+    private static readonly Color TintReminder = Color.FromArgb(0xEE, 0x18, 0x26, 0x3F);
 
     protected override Color? TintFor(ViewLevel level)
     {
@@ -285,6 +319,7 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
     private static Border PillButton(string text, bool primary, Func<Task> click)
     {
         var label = Text(text, 12, bold: true);
+        label.Foreground = WidgetStyle.Brush(primary ? WidgetStyle.OnAccent : WidgetStyle.TextPrimaryDark);
         label.TextTrimming = TextTrimming.None;
         label.HorizontalAlignment = HorizontalAlignment.Center;
         var button = new Border
@@ -292,7 +327,9 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             CornerRadius = new CornerRadius(14),
             Padding = new Thickness(16, 5, 16, 5),
             Cursor = Cursors.Hand,
-            Background = new SolidColorBrush(primary ? Color.FromRgb(124, 92, 255) : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            Background = primary ? WidgetStyle.AccentGradient() : WidgetStyle.GlassControlFillBrush(dark: true),
+            BorderBrush = primary ? Brushes.Transparent : WidgetStyle.SurfaceRimBrush(dark: true),
+            BorderThickness = new Thickness(primary ? 0 : 1),
             Child = label
         };
         System.Windows.Automation.AutomationProperties.SetName(button, text);
@@ -370,13 +407,13 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
     private static Color MoodColor(BuddyWidgetWindow.Mood mood) => mood switch
     {
-        BuddyWidgetWindow.Mood.AllDone => Color.FromRgb(52, 211, 153),
-        BuddyWidgetWindow.Mood.AtRisk => Color.FromRgb(251, 191, 36),
-        _ => Color.FromRgb(167, 139, 250)
+        BuddyWidgetWindow.Mood.AllDone => WidgetStyle.AccentMint,
+        BuddyWidgetWindow.Mood.AtRisk => WidgetStyle.Amber,
+        _ => WidgetStyle.AccentTeal
     };
 
-    /// <summary>Nút tròn (viền mờ, nền nhẹ) dùng cho "làm ngay", −, +, thu gọn. Bấm không làm đổi trạng thái giữ-mở của cả widget.</summary>
-    private static Border RoundButton(string glyph, double size, Func<Task> click, Color? fill = null, double fontSize = 14)
+    /// <summary>Nút tròn kính mờ Graphite (viền hairline 1px) dùng cho −, +, thu gọn. Bấm không làm đổi trạng thái giữ-mở của cả widget.</summary>
+    private static Border RoundButton(string glyph, double size, Func<Task> click, Color? fill = null, double fontSize = 14, Brush? brush = null, Brush? borderBrush = null)
     {
         var button = new Border
         {
@@ -384,7 +421,9 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             Height = size,
             CornerRadius = new CornerRadius(size / 2),
             Cursor = Cursors.Hand,
-            Background = new SolidColorBrush(fill ?? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+            Background = brush ?? (fill is { } c ? WidgetStyle.Brush(c) : WidgetStyle.GlassControlFillBrush(dark: true)),
+            BorderBrush = borderBrush ?? WidgetStyle.SurfaceRimBrush(dark: true),
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new ScaleTransform(1, 1)
@@ -396,15 +435,112 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
         label.TextTrimming = TextTrimming.None;
         button.Child = label;
 
-        button.MouseEnter += (_, _) => ScaleTo(button, 1.1);
+        button.MouseEnter += (_, _) => ScaleTo(button, 1.08);
         button.MouseLeave += (_, _) => ScaleTo(button, 1);
         button.MouseLeftButtonDown += (_, e) => e.Handled = true;
         button.MouseLeftButtonUp += async (_, e) =>
         {
             e.Handled = true;
+            WidgetStyle.PlayBounce(button, 0.92);
             await click();
         };
         return button;
+    }
+
+    /// <summary>
+    /// Nút hành động kính mờ Graphite kèm vòng tiến độ vi mô màu xanh ngọc (Graphite Teal Bento 6.0):
+    /// viền hairline 1px, biểu tượng sắc nét và ánh sáng dịu khi hoạt động hoặc rê chuột.
+    /// </summary>
+    private static UIElement GlassActionPill(QuickItem next, Func<Task> click)
+    {
+        const double size = 36;
+        var hasProgress = next.IsNumeric && next.Target > 0 && next.Value > 0;
+        var fraction = hasProgress ? Math.Clamp(next.Value / (double)next.Target, 0.0, 1.0) : 0.0;
+
+        var normalBg = WidgetStyle.Brush(hasProgress ? Color.FromArgb(0x28, 0x2D, 0xD4, 0xBF) : WidgetStyle.DockGlassColor(dark: true));
+        var hoverBg = WidgetStyle.Brush(Color.FromArgb(0x3D, 0x2D, 0xD4, 0xBF));
+        var normalBorder = hasProgress ? WidgetStyle.AccentBorderBrush(0x88) : WidgetStyle.SurfaceRimBrush(dark: true);
+        var hoverBorder = WidgetStyle.AccentBorderBrush(0xCC);
+
+        var pill = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size / 2),
+            Cursor = Cursors.Hand,
+            Background = normalBg,
+            BorderBrush = normalBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new ScaleTransform(1, 1)
+        };
+
+        var label = Text(next.IsNumeric ? "+" : "✓", 15, bold: true);
+        label.Foreground = WidgetStyle.Brush(hasProgress ? WidgetStyle.AccentMint : WidgetStyle.TextPrimaryDark);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextAlignment = TextAlignment.Center;
+        label.TextTrimming = TextTrimming.None;
+
+        var content = new Grid { Width = size - 2, Height = size - 2 };
+        if (hasProgress)
+        {
+            content.Children.Add(Ring(fraction, size - 4, 2, WidgetStyle.AccentMint, label));
+            pill.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = WidgetStyle.AccentTeal,
+                BlurRadius = 10,
+                ShadowDepth = 0,
+                Opacity = 0.35
+            };
+        }
+        else
+        {
+            content.Children.Add(label);
+        }
+
+        pill.Child = content;
+
+        pill.MouseEnter += (_, _) =>
+        {
+            pill.Background = hoverBg;
+            pill.BorderBrush = hoverBorder;
+            label.Foreground = WidgetStyle.Brush(WidgetStyle.AccentMint);
+            pill.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = WidgetStyle.AccentTeal,
+                BlurRadius = 12,
+                ShadowDepth = 0,
+                Opacity = 0.45
+            };
+            ScaleTo(pill, 1.07);
+        };
+        pill.MouseLeave += (_, _) =>
+        {
+            pill.Background = normalBg;
+            pill.BorderBrush = normalBorder;
+            label.Foreground = WidgetStyle.Brush(hasProgress ? WidgetStyle.AccentMint : WidgetStyle.TextPrimaryDark);
+            pill.Effect = hasProgress
+                ? new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = WidgetStyle.AccentTeal,
+                    BlurRadius = 10,
+                    ShadowDepth = 0,
+                    Opacity = 0.35
+                }
+                : null;
+            ScaleTo(pill, 1);
+        };
+        pill.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        pill.MouseLeftButtonUp += async (_, e) =>
+        {
+            e.Handled = true;
+            WidgetStyle.PlayBounce(pill, 0.92);
+            await click();
+        };
+
+        return pill;
     }
 
     private static void ScaleTo(UIElement element, double scale)
@@ -455,7 +591,7 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
         var lines = CompactLines(data, now);
         var title = focus is not null
             ? focus.Display
-            : next is not null ? next.Name : data.Buddy.TodayDue == 0 ? HostText.NothingDue : HostText.AllDone;
+            : next is not null ? DisplayName(next) : data.Buddy.TodayDue == 0 ? HostText.NothingDue : HostText.AllDone;
         var others = lines.Where(l => l != title).ToList();
         var subtitle = focus is not null ? focus.Habit ?? string.Empty : others.Count == 0 ? string.Empty : others[_index % others.Count];
 
@@ -473,8 +609,8 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
         if (focus is null && next is not null && OnToggle is { } act)
         {
-            // Nút làm ngay việc kế tiếp: check, hoặc +1 với thói quen đếm.
-            var button = RoundButton(next.IsNumeric ? "+" : "✓", 36, () => act(next), Color.FromRgb(124, 92, 255), 16);
+            // Nút hành động kính mờ đơn sắc + vòng tiến độ vi mô emerald (Obsidian Carbon 6.0).
+            var button = GlassActionPill(next, () => act(next));
             Grid.SetColumn(button, 2);
             row.Children.Add(button);
         }
@@ -575,7 +711,7 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
                 continue;
             }
 
-            _loggedName = item.Name;
+            _loggedName = DisplayName(item);
             _loggedText = item.IsNumeric
                 ? $"+{Math.Max(1, item.Value - old.Value)} · {item.Value}/{item.Target}"
                 : $"✓ · {HostText.Progress(after.Buddy.TodayDone, after.Buddy.TodayDue)}";
@@ -611,13 +747,13 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
     private bool _loggedTimerHooked;
 
-    private static readonly Color Violet = Color.FromRgb(124, 92, 255);
-    private static readonly Color Green = Color.FromRgb(52, 211, 153);
-    private static readonly Color Amber = Color.FromRgb(251, 191, 36);
-    private static readonly Color Teal = Color.FromRgb(45, 212, 191);
-    private static readonly Color Blue = Color.FromRgb(96, 165, 250);
+    private static readonly Color Accent = WidgetStyle.AccentTeal;
+    private static readonly Color Green = WidgetStyle.AccentMint;
+    private static readonly Color Amber = WidgetStyle.Amber;
+    private static readonly Color Teal = WidgetStyle.AccentTeal;
+    private static readonly Color Blue = WidgetStyle.SkyBright;
 
-    private static Border Chip(UIElement content, Color fill, Func<Task>? click = null)
+    private static Border Chip(UIElement content, Color fill, Func<Task>? click = null, Brush? brush = null, Brush? borderBrush = null)
     {
         var chip = new Border
         {
@@ -626,7 +762,9 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             CornerRadius = new CornerRadius(13),
             Padding = new Thickness(10, 0, 10, 0),
             Margin = new Thickness(6, 0, 0, 0),
-            Background = new SolidColorBrush(fill),
+            Background = brush ?? new SolidColorBrush(fill),
+            BorderBrush = borderBrush ?? Brushes.Transparent,
+            BorderThickness = new Thickness(borderBrush is null ? 0 : 1),
             VerticalAlignment = VerticalAlignment.Center,
             Child = content
         };
@@ -638,6 +776,7 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             chip.MouseLeftButtonUp += async (_, e) =>
             {
                 e.Handled = true;
+                WidgetStyle.PlayBounce(chip, 0.93);
                 await click();
             };
         }
@@ -675,20 +814,20 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
         var state = CurrentRestState();
         var next = data.Today.FirstOrDefault(i => !i.IsDone && !i.IsSkipped);
         var mini = _miniRest;
-        var ringSize = mini ? 32 : 40;
+        var ringSize = mini ? 20 : 22;
 
         Grid ring;
 
         if (focus is not null)
         {
-            ring = Ring(focus.Fraction, ringSize, 3.5, focus.IsBreak ? Blue : Teal, Emoji(focus.IsBreak ? "☕" : "⏱", mini ? 13 : 16));
+            ring = Ring(focus.Fraction, ringSize, 2.5, focus.IsBreak ? Blue : Teal, Emoji(focus.IsBreak ? "☕" : "⏱", mini ? 10 : 11));
         }
         else
         {
             var done = state is RestState.Done;
-            var color = done ? Green : state == RestState.Risk ? Amber : Violet;
+            var color = done ? Green : state == RestState.Risk ? Amber : Teal;
             var fraction = done ? 1 : buddy.TodayDue == 0 ? 0 : buddy.TodayFraction;
-            ring = Ring(fraction, ringSize, 3.5, color, BuddyWidgetWindow.BuildAvatar(buddy, mini ? 0.28 : 0.35));
+            ring = Ring(fraction, ringSize, 2.5, color, BuddyWidgetWindow.BuildAvatar(buddy, mini ? 0.17 : 0.19));
 
             if (state == RestState.Risk && Animations)
             {
@@ -702,19 +841,17 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
         if (!mini && focus is null && state is not (RestState.Done or RestState.Free) && next is not null && OnToggle is { } act)
         {
-            chips.Children.Add(Chip(ChipText(next.IsNumeric ? "+1" : "✓"), Violet, () => act(next)));
+            chips.Children.Add(CompactIslandChip(CompactIslandChipText(next.IsNumeric ? "+1" : "✓", Green), Color.FromArgb(0x28, 0x2D, 0xD4, 0xBF), () => act(next), borderBrush: WidgetStyle.AccentBorderBrush(0x70)));
         }
-
-        chips.Children.Add(Chip(ChipText($"✓ {HostText.Progress(buddy.TodayDone, buddy.TodayDue)}"), Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)));
 
         if (buddy.Streak > 0)
         {
             var flame = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            flame.Children.Add(Emoji("🔥", 12));
-            var days = ChipText(buddy.Streak.ToString(CultureInfo.InvariantCulture), Amber);
-            days.Margin = new Thickness(4, 0, 0, 0);
+            flame.Children.Add(Emoji("🔥", 10));
+            var days = CompactIslandChipText(buddy.Streak.ToString(CultureInfo.InvariantCulture), Amber);
+            days.Margin = new Thickness(3, 0, 0, 0);
             flame.Children.Add(days);
-            chips.Children.Add(Chip(flame, Color.FromArgb(0x2E, 0xFB, 0xBF, 0x24)));
+            chips.Children.Add(CompactIslandChip(flame, Color.FromArgb(0x2E, 0xFB, 0xBF, 0x24)));
         }
 
         var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
@@ -731,54 +868,89 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             return row;
         }
 
-        string title;
-        string subtitle;
-        Color? subtitleColor = null;
+        string labelText;
+        Color? labelColor = null;
 
         switch (state)
         {
             case RestState.Focus:
-                title = focus!.Habit ?? next?.Name ?? "Focus";
-                subtitle = $"{(focus.IsBreak ? HostText.IslandBreak : HostText.IslandFocusing)} · {focus.Clock}{(focus.Paused ? " ⏸" : string.Empty)}";
-                subtitleColor = focus.IsBreak ? Blue : Teal;
+                var habitLabel = focus!.Habit is not null ? DisplayName(focus.Habit) : (next is not null ? DisplayName(next) : "Focus");
+                labelText = $"{focus.Clock} · {habitLabel}{(focus.Paused ? " ⏸" : string.Empty)}";
+                labelColor = focus.IsBreak ? Blue : Teal;
                 break;
             case RestState.Logged:
-                title = _loggedName ?? next?.Name ?? string.Empty;
-                subtitle = _loggedText ?? string.Empty;
-                subtitleColor = Green;
+                labelText = $"{_loggedName ?? (next is not null ? DisplayName(next) : string.Empty)} · ✓";
+                labelColor = Green;
                 break;
             case RestState.Done:
-                title = HostText.IslandDoneTitle;
-                subtitle = HostText.IslandDoneSub(buddy.Streak > 0);
-                subtitleColor = Green;
+                labelText = HostText.IslandDoneTitle;
+                labelColor = Green;
                 break;
             case RestState.Free:
-                title = HostText.IslandFreeTitle;
-                subtitle = HostText.IslandFreeSub;
+                labelText = HostText.IslandFreeTitle;
                 break;
             default:
-                var left = HostText.IslandTimeLeft(now.Date.AddDays(1) - now);
-                title = next?.Name ?? HostText.IslandFreeTitle;
-                subtitle = next is { IsNumeric: true } ? $"{next.Value}/{next.Target} · {left}" : left;
-                subtitleColor = state == RestState.Risk ? Amber : null;
+                labelText = next is not null ? DisplayName(next) : HostText.IslandFreeTitle;
+                labelColor = state == RestState.Risk ? Amber : null;
                 break;
         }
 
-        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 6, 0) };
-        texts.Children.Add(Text(title, 13, bold: true));
-        var sub = Text(subtitle, 10.5, opacity: subtitleColor is null ? 0.7 : 0.95);
+        var title = Text(labelText, 11.5, bold: true);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        title.Margin = new Thickness(7, 0, 4, 0);
+        System.Windows.Documents.Typography.SetNumeralAlignment(title, FontNumeralAlignment.Tabular);
 
-        if (subtitleColor is { } sc)
+        if (labelColor is { } lc)
         {
-            sub.Foreground = new SolidColorBrush(sc);
+            title.Foreground = new SolidColorBrush(lc);
         }
 
-        texts.Children.Add(sub);
-        Grid.SetColumn(texts, 1);
-        row.Children.Add(texts);
+        Grid.SetColumn(title, 1);
+        row.Children.Add(title);
         Grid.SetColumn(chips, 2);
         row.Children.Add(chips);
         return row;
+    }
+
+    private static Border CompactIslandChip(UIElement content, Color fill, Func<Task>? click = null, Brush? borderBrush = null)
+    {
+        var chip = new Border
+        {
+            Height = 20,
+            MinWidth = 24,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(7, 0, 7, 0),
+            Margin = new Thickness(4, 0, 0, 0),
+            Background = new SolidColorBrush(fill),
+            BorderBrush = borderBrush ?? Brushes.Transparent,
+            BorderThickness = new Thickness(borderBrush is null ? 0 : 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content
+        };
+
+        if (click is not null)
+        {
+            chip.Cursor = Cursors.Hand;
+            chip.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            chip.MouseLeftButtonUp += async (_, e) =>
+            {
+                e.Handled = true;
+                WidgetStyle.PlayBounce(chip, 0.93);
+                await click();
+            };
+        }
+
+        return chip;
+    }
+
+    private static TextBlock CompactIslandChipText(string text, Color color)
+    {
+        var label = Text(text, 10.5, bold: true);
+        label.TextTrimming = TextTrimming.None;
+        label.HorizontalAlignment = HorizontalAlignment.Center;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Foreground = new SolidColorBrush(color);
+        return label;
     }
 
     /// <summary>
@@ -833,13 +1005,13 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
     /// <summary>Thanh XP: phần lấp đầy chạy từ giá trị đã hiện lần trước tới giá trị mới (không chạy khi tắt hoạt ảnh).</summary>
     private Border XpBar(double fraction, double width)
     {
-        var track = new Border { Height = 8, Width = width, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Left };
+        var track = new Border { Height = 8, Width = width, CornerRadius = new CornerRadius(4), Background = WidgetStyle.TrackBrush(dark: true), HorizontalAlignment = HorizontalAlignment.Left };
         var fill = new Border
         {
             CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Left,
             Width = fraction * width,
-            Background = new LinearGradientBrush(Color.FromRgb(139, 92, 246), Color.FromRgb(236, 72, 153), 0)
+            Background = WidgetStyle.AccentGradient()
         };
         track.Child = fill;
 
@@ -870,28 +1042,32 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
     private UIElement TodayRow(QuickItem item)
     {
         var done = item.IsDone;
-        var green = Color.FromRgb(52, 211, 153);
         var box = new Border
         {
             Width = 20,
             Height = 20,
             CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1.5),
-            BorderBrush = new SolidColorBrush(done ? green : Color.FromArgb(0xAA, 0xFF, 0xFF, 0xFF)),
-            Background = done ? new SolidColorBrush(green) : Brushes.Transparent,
+            BorderThickness = new Thickness(done ? 0 : 1.5),
+            BorderBrush = new SolidColorBrush(done ? Colors.Transparent : Color.FromArgb(0x88, 0xB8, 0xC7, 0xE0)),
+            Background = done ? WidgetStyle.AccentGradient() : Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center
         };
 
         if (done)
         {
-            var tick = Text("✓", 12, bold: true);
+            var tick = Text("✓", 11.5, bold: true);
+            tick.Foreground = WidgetStyle.Brush(WidgetStyle.OnAccent);
             tick.HorizontalAlignment = HorizontalAlignment.Center;
             tick.VerticalAlignment = VerticalAlignment.Center;
             tick.TextTrimming = TextTrimming.None;
             box.Child = tick;
         }
 
-        var label = Text(item.Name, 13, opacity: done || item.IsSkipped ? 0.5 : 1);
+        var emoji = Emoji(WidgetStyle.ExtractEmoji(item.Habit.Icon.Value), 13);
+        emoji.VerticalAlignment = VerticalAlignment.Center;
+        emoji.Margin = new Thickness(8, 0, 5, 0);
+
+        var label = Text(DisplayName(item), 13, opacity: done || item.IsSkipped ? 0.72 : 1);
 
         if (done)
         {
@@ -900,12 +1076,14 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
 
         var row = new Grid { Background = Brushes.Transparent, Cursor = Cursors.Hand, Height = 30 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(box);
-        label.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(emoji, 1);
+        row.Children.Add(emoji);
         label.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(label, 1);
+        Grid.SetColumn(label, 2);
         row.Children.Add(label);
 
         if (item.IsNumeric && !item.IsSkipped && OnAdjust is { } adjust)
@@ -913,12 +1091,12 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             // Thói quen đếm: −/+ và giá trị hiện tại trên mục tiêu.
             var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             controls.Children.Add(RoundButton("−", 22, () => adjust(item, -1), fontSize: 13));
-            var value = Text($"{item.Value}/{item.Target}", 11, bold: true, opacity: 0.85);
+            var value = Text($"{item.Value}/{item.Target}", 11, bold: true, opacity: 0.88);
             value.Margin = new Thickness(8, 0, 8, 0);
             value.VerticalAlignment = VerticalAlignment.Center;
             controls.Children.Add(value);
-            controls.Children.Add(RoundButton("+", 22, () => adjust(item, 1), fontSize: 13));
-            Grid.SetColumn(controls, 2);
+            controls.Children.Add(RoundButton("+", 22, () => adjust(item, 1), fill: Color.FromArgb(0x28, 0x2D, 0xD4, 0xBF), fontSize: 13, borderBrush: WidgetStyle.AccentBorderBrush(0x70)));
+            Grid.SetColumn(controls, 3);
             row.Children.Add(controls);
         }
         else
@@ -927,6 +1105,7 @@ public sealed partial class HubWidgetWindow : ExtraWidgetWindow
             row.MouseLeftButtonUp += async (_, e) =>
             {
                 e.Handled = true;
+                WidgetStyle.PlayBounce(row, 0.97);
 
                 if (OnToggle is { } toggle && !item.IsSkipped)
                 {

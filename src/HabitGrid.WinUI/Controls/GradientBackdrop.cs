@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.UI.ViewManagement;
 
 namespace HabitGrid.WinUI.Controls;
 
@@ -21,6 +22,8 @@ public sealed class GradientBackdrop : UserControl
     private readonly Canvas _root = new();
     private readonly List<Ellipse> _blobs = [];
     private readonly List<AnimationController?> _controllers = [];
+    private readonly UISettings _uiSettings = new();
+    private readonly AccessibilitySettings _accessibilitySettings = new();
     private bool _animated;
 
     // Vị trí tương đối (0..1) của tâm mỗi đốm và quỹ đạo trôi (px).
@@ -54,7 +57,7 @@ public sealed class GradientBackdrop : UserControl
     }
 
     /// <summary>Đặt màu đốm theo bảng màu (và tùy chọn theo màu thói quen của người dùng).</summary>
-    private Windows.UI.Color _canvas = Windows.UI.Color.FromArgb(255, 14, 14, 20);
+    private Windows.UI.Color _canvas = Windows.UI.Color.FromArgb(255, 20, 30, 53);
 
     /// <summary>
     /// Độ đục của lớp nền canvas. 255 = đặc (kính tắt); thấp hơn thì kính mờ Acrylic của cửa sổ lộ ra phía sau
@@ -62,7 +65,10 @@ public sealed class GradientBackdrop : UserControl
     /// </summary>
     public void SetGlass(byte alpha)
     {
-        _root.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, _canvas.R, _canvas.G, _canvas.B));
+        var effectiveAlpha = (_accessibilitySettings.HighContrast || !_uiSettings.AdvancedEffectsEnabled)
+            ? (byte)255
+            : alpha;
+        _root.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(effectiveAlpha, _canvas.R, _canvas.G, _canvas.B));
     }
 
     /// <summary>Độ đục đang áp (để dựng lại nền khi đổi theme).</summary>
@@ -79,10 +85,18 @@ public sealed class GradientBackdrop : UserControl
         _canvas = Ui.ParseColor(palette.Canvas, _canvas);
         SetGlass(GlassAlpha);
 
+        var highContrast = _accessibilitySettings.HighContrast;
         var colors = habitColors is { Count: >= 2 } ? habitColors : palette.Blobs;
 
         for (var i = 0; i < _blobs.Count; i++)
         {
+            if (highContrast)
+            {
+                _blobs[i].Visibility = Visibility.Collapsed;
+                continue;
+            }
+
+            _blobs[i].Visibility = Visibility.Visible;
             var hex = colors[i % colors.Count];
             var center = Ui.ParseColor(hex);
             var alpha = (byte)Math.Round(255 * palette.BlobOpacity);
@@ -98,14 +112,15 @@ public sealed class GradientBackdrop : UserControl
     /// <summary>Bật/tắt chuyển động (theo trạng thái active của cửa sổ và cài đặt giảm chuyển động).</summary>
     public void SetAnimated(bool animated)
     {
-        if (animated == _animated)
+        var effective = animated && !_accessibilitySettings.HighContrast && _uiSettings.AnimationsEnabled;
+        if (effective == _animated)
         {
             return;
         }
 
-        _animated = animated;
+        _animated = effective;
 
-        if (animated)
+        if (effective)
         {
             Start();
         }

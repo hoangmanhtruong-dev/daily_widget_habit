@@ -1,6 +1,7 @@
 using HabitGrid.Data.V3;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.ViewModels;
+using HabitGrid.WinUI.Controls.Studio;
 using HabitGrid.WinUI.Plus;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -9,21 +10,22 @@ using Windows.Storage.Pickers;
 
 namespace HabitGrid.WinUI.Pages;
 
-/// <summary>Cài đặt → Sao lưu (F5): sao lưu ngay, khôi phục từ file hoặc từ danh sách bản tự động, mở thư mục.</summary>
+/// <summary>Cài đặt → Sao lưu (Graphite Teal Bento): sao lưu ngay, khôi phục, xuất CSV/JSON/AES-256-GCM, nhân bản cloud.</summary>
 public sealed partial class SettingsPage
 {
-    /// <summary>P3 (Plus): tự nhân bản sao lưu sang thư mục cloud (OneDrive/Google Drive/Dropbox) do người dùng chọn.</summary>
-    private void BuildMirrorSection(StackPanel card, BackupManager manager)
+    private void BuildMirrorSection((StackPanel Outer, StackPanel Rows) group, BackupManager manager)
     {
         var settings = App.Host.Get<HabitGrid.Core.Domain.ISettingsStore>();
-        card.Children.Add(new TextBlock { Text = Ui.T("backup.mirror.title"), Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 10, 0, 0) });
-        card.Children.Add(new TextBlock { Text = Ui.T("backup.mirror.hint"), Style = Res("BodySecondaryTextStyle"), TextWrapping = TextWrapping.Wrap });
+        var isPlus = App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().IsPlus;
+        var stack = new StackPanel { Spacing = 10 };
 
-        var current = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Res("BodySecondaryTextStyle") };
+        var current = new TextBlock { FontSize = 13, Foreground = Brush("TextPrimaryBrush"), TextWrapping = TextWrapping.Wrap };
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = Res("MetricLabelStyle") };
         var suggestions = new HabitGrid.WinUI.Controls.WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
-        var choose = new Button { Content = Ui.T("backup.mirror.choose"), Style = Res("GhostButtonStyle") };
-        var off = new Button { Content = Ui.T("backup.mirror.off"), Style = Res("GhostButtonStyle"), Visibility = Visibility.Collapsed };
+        var choose = new Button { Content = Ui.T("backup.mirror.choose"), Style = Res("MacSecondaryButtonStyle") };
+        var off = new Button { Content = Ui.T("backup.mirror.off"), Style = Res("MacSecondaryButtonStyle"), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetName(choose, Ui.T("backup.mirror.choose"));
+        AutomationProperties.SetName(off, Ui.T("backup.mirror.off"));
 
         async Task RefreshAsync()
         {
@@ -41,7 +43,6 @@ public sealed partial class SettingsPage
 
         async Task SetAsync(string path)
         {
-            // Chọn thư mục cloud là tính năng Plus: mở paywall vì người dùng vừa bấm chọn.
             if (!App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().IsPlus
                 && !await PaywallDialog.ShowAsync(XamlRoot, PaywallSource.Menu))
             {
@@ -49,7 +50,6 @@ public sealed partial class SettingsPage
             }
 
             var problem = BackupMirror.Validate(path, manager.Directory);
-
             if (problem is not null)
             {
                 current.Text = Ui.T("backup.mirror.err." + problem);
@@ -57,16 +57,17 @@ public sealed partial class SettingsPage
             }
 
             await settings.SetAsync(AppHost.BackupMirrorKey, path);
-
-            // Chép ngay bản mới nhất để người dùng thấy hoạt động; lỗi chỉ hiện ở dòng kết quả.
             await manager.MirrorLatestAsync(path);
-
             await RefreshAsync();
         }
 
         foreach (var folder in BackupMirror.DetectCloudFolders())
         {
-            var chip = new Button { Content = $"☁ {folder.Name}", Style = Res("GhostButtonStyle") };
+            var chip = new Button
+            {
+                Content = IconLabel("\uE753", folder.Name),
+                Style = Res("MacSecondaryButtonStyle")
+            };
             AutomationProperties.SetName(chip, $"{Ui.T("backup.mirror.use")} {folder.Name}: {folder.Path}");
             chip.Click += async (_, _) => await SetAsync(folder.Path);
             suggestions.Children.Add(chip);
@@ -84,7 +85,7 @@ public sealed partial class SettingsPage
 
             if (await picker.PickSingleFolderAsync() is { } folder)
             {
-                await SetAsync(System.IO.Path.Combine(folder.Path, "HabitGrid"));
+                await SetAsync(Path.Combine(folder.Path, "HabitGrid"));
             }
         };
         off.Click += async (_, _) =>
@@ -99,61 +100,239 @@ public sealed partial class SettingsPage
 
         if (suggestions.Children.Count > 0)
         {
-            card.Children.Add(suggestions);
+            stack.Children.Add(suggestions);
         }
 
-        card.Children.Add(buttons);
-        card.Children.Add(current);
-        card.Children.Add(result);
+        stack.Children.Add(buttons);
+        stack.Children.Add(current);
+        stack.Children.Add(result);
         _ = RefreshAsync();
+
+        var mirrorTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        mirrorTitle.Children.Add(new TextBlock
+        {
+            Text = Ui.T("backup.mirror.title"),
+            FontSize = 13.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+            Foreground = Brush("TextPrimaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (!isPlus)
+        {
+            mirrorTitle.Children.Add(SharedStates.ProLockBadge("PRO"));
+        }
+
+        var rowStack = new StackPanel { Spacing = 8 };
+        rowStack.Children.Add(mirrorTitle);
+        rowStack.Children.Add(new TextBlock { Text = Ui.T("backup.mirror.hint"), Style = Res("MetricLabelStyle"), TextWrapping = TextWrapping.Wrap });
+        rowStack.Children.Add(stack);
+        AddGroupRow(group, rowStack);
     }
 
-    private void BuildBackupCard()
+    private UIElement BuildBackupCard()
     {
         var manager = App.Host.Get<BackupManager>();
-        var card = Card(Ui.T("backup.title"));
-        card.Children.Add(new TextBlock { Text = Ui.T("backup.hint"), Style = Res("BodySecondaryTextStyle"), TextWrapping = TextWrapping.Wrap });
+        var isPlus = App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().IsPlus;
+        var group = CreateGroup(Ui.T("backup.title"));
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new TextBlock { Text = Ui.T("backup.hint"), Style = Res("MetricLabelStyle"), TextWrapping = TextWrapping.Wrap });
 
-        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        var list = new StackPanel { Spacing = 6 };
+        var statusBanner = SharedStates.StatusBanner(StatusKind.Info, string.Empty);
+        statusBanner.Visibility = Visibility.Collapsed;
+        var list = new StackPanel { Spacing = 0 };
 
-        var now = new Button { Content = Ui.T("backup.now"), Style = Res("GradientButtonStyle") };
-        var pick = new Button { Content = Ui.T("backup.restore.file"), Style = Res("GhostButtonStyle") };
-        var open = new Button { Content = Ui.T("backup.open"), Style = Res("GhostButtonStyle") };
+        var now = new Button { Content = Ui.T("backup.now"), Style = Res("PrimaryCtaStyle"), MinHeight = 34, Padding = new Thickness(16, 6, 16, 6) };
+        var pick = new Button { Content = Ui.T("backup.restore.file"), Style = Res("MacSecondaryButtonStyle") };
+        var open = new Button { Content = Ui.T("backup.open"), Style = Res("MacSecondaryButtonStyle") };
+        var exportCsv = new Button { Content = "📄 " + Ui.T("export.csv"), Style = Res("MacSecondaryButtonStyle") };
+        var exportJson = new Button { Content = "{ } " + Ui.T("export.json"), Style = Res("MacSecondaryButtonStyle") };
+        var encryptedBackup = new Button { Content = (isPlus ? "🔐 " : "🔒 ") + Ui.T("backup.encrypted.export"), Style = Res("MacSecondaryButtonStyle") };
+        var encryptedRestore = new Button { Content = (isPlus ? "🔓 " : "🔒 ") + Ui.T("backup.encrypted.restore"), Style = Res("MacSecondaryButtonStyle") };
+
+        AutomationProperties.SetName(now, Ui.T("backup.now"));
+        AutomationProperties.SetName(pick, Ui.T("backup.restore.file"));
+        AutomationProperties.SetName(open, Ui.T("backup.open"));
+        AutomationProperties.SetName(exportCsv, Ui.T("export.csv"));
+        AutomationProperties.SetName(exportJson, Ui.T("export.json"));
+        AutomationProperties.SetName(encryptedBackup, Ui.T("backup.encrypted.export"));
+        AutomationProperties.SetName(encryptedRestore, Ui.T("backup.encrypted.restore"));
+
         var buttons = new HabitGrid.WinUI.Controls.WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
         buttons.Children.Add(now);
         buttons.Children.Add(pick);
         buttons.Children.Add(open);
+        buttons.Children.Add(exportCsv);
+        buttons.Children.Add(exportJson);
+        buttons.Children.Add(encryptedBackup);
+        buttons.Children.Add(encryptedRestore);
 
-        void Show(string text, bool error = false)
+        void Show(string text, StatusKind kind = StatusKind.Success)
         {
-            status.Text = text;
-            status.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[error ? "WarningBrush" : "SuccessBrush"];
-            status.Visibility = Visibility.Visible;
+            SharedStates.UpdateStatusBanner(statusBanner, kind, text);
+            statusBanner.Visibility = Visibility.Visible;
         }
+
+        exportCsv.Click += async (_, _) =>
+        {
+            try
+            {
+                var picker = new FileSavePicker { SuggestedFileName = $"habitgrid-{DateTime.Now:yyyyMMdd}" };
+                picker.FileTypeChoices.Add("CSV", [".csv"]);
+                if (App.MainWindowInstance is { } win)
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(win));
+                if (await picker.PickSaveFileAsync() is { } file)
+                {
+                    var habits = await App.Host.Get<HabitGrid.Core.Domain.IHabitRepository>().GetAllAsync();
+                    var logsByHabit = await App.Host.Get<HabitGrid.Core.Domain.IDayLogRepository>()
+                        .GetAllForHabitsAsync(habits.Select(h => h.Id).ToList());
+                    var logs = logsByHabit.Values.SelectMany(x => x).ToList();
+                    await DataExportService.ExportCsvAsync(file.Path, habits, logs);
+                    Show(Ui.Loc.Format("export.done", file.Path), StatusKind.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Host.Get<IAppLogger>().Error("Xuất CSV lỗi", ex);
+                Show(Ui.T("backup.failed"), StatusKind.Error);
+            }
+        };
+
+        exportJson.Click += async (_, _) =>
+        {
+            try
+            {
+                var picker = new FileSavePicker { SuggestedFileName = $"habitgrid-{DateTime.Now:yyyyMMdd}" };
+                picker.FileTypeChoices.Add("JSON", [".json"]);
+                if (App.MainWindowInstance is { } win)
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(win));
+                if (await picker.PickSaveFileAsync() is { } file)
+                {
+                    var habits = await App.Host.Get<HabitGrid.Core.Domain.IHabitRepository>().GetAllAsync();
+                    var logsByHabit = await App.Host.Get<HabitGrid.Core.Domain.IDayLogRepository>()
+                        .GetAllForHabitsAsync(habits.Select(h => h.Id).ToList());
+                    var logs = logsByHabit.Values.SelectMany(x => x).ToList();
+                    await DataExportService.ExportJsonAsync(file.Path, habits, logs);
+                    Show(Ui.Loc.Format("export.done", file.Path), StatusKind.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Host.Get<IAppLogger>().Error("Xuất JSON lỗi", ex);
+                Show(Ui.T("backup.failed"), StatusKind.Error);
+            }
+        };
+
+        encryptedBackup.Click += async (_, _) =>
+        {
+            if (!App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().IsPlus
+                && !await PaywallDialog.ShowAsync(XamlRoot, PaywallSource.Menu))
+            {
+                return;
+            }
+
+            var pwdBox = new PasswordBox { PlaceholderText = Ui.T("backup.encrypted.password") };
+            AutomationProperties.SetName(pwdBox, Ui.T("backup.encrypted.password"));
+            var pwdDialog = StudioDialogs.Create(
+                XamlRoot,
+                Ui.T("backup.encrypted.export"),
+                pwdBox,
+                StatusKind.Info,
+                primaryText: Ui.T("common.save"),
+                closeText: Ui.T("plus.close"),
+                defaultButton: ContentDialogButton.Primary);
+            if (await pwdDialog.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(pwdBox.Password))
+                return;
+
+            try
+            {
+                var picker = new FileSavePicker { SuggestedFileName = $"habitgrid-enc-{DateTime.Now:yyyyMMdd}" };
+                picker.FileTypeChoices.Add("HabitGrid Encrypted Backup", [".hgbackup"]);
+                if (App.MainWindowInstance is { } win)
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(win));
+                if (await picker.PickSaveFileAsync() is { } file)
+                {
+                    await App.Host.Get<SnapshotBackupService>().ExportEncryptedAsync(file.Path, pwdBox.Password);
+                    Show(Ui.Loc.Format("export.done", file.Path), StatusKind.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Host.Get<IAppLogger>().Error("Sao lưu mã hóa AES-256-GCM lỗi", ex);
+                Show(Ui.T("backup.failed"), StatusKind.Error);
+            }
+        };
+
+        encryptedRestore.Click += async (_, _) =>
+        {
+            if (!App.Host.Get<HabitGrid.Core.Domain.IEntitlements>().IsPlus
+                && !await PaywallDialog.ShowAsync(XamlRoot, PaywallSource.Menu))
+            {
+                return;
+            }
+
+            try
+            {
+                var picker = new FileOpenPicker();
+                picker.FileTypeFilter.Add(".hgbackup");
+                if (App.MainWindowInstance is { } win)
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(win));
+                if (await picker.PickSingleFileAsync() is not { } file)
+                    return;
+
+                var pwdBox = new PasswordBox { PlaceholderText = Ui.T("backup.encrypted.password") };
+                AutomationProperties.SetName(pwdBox, Ui.T("backup.encrypted.password"));
+                var pwdDialog = StudioDialogs.Create(
+                    XamlRoot,
+                    Ui.T("backup.encrypted.restore"),
+                    pwdBox,
+                    StatusKind.Info,
+                    primaryText: Ui.T("backup.restore"),
+                    closeText: Ui.T("plus.close"),
+                    defaultButton: ContentDialogButton.Primary);
+                if (await pwdDialog.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(pwdBox.Password))
+                    return;
+
+                await App.Host.Get<SnapshotBackupService>().RestoreEncryptedAsync(file.Path, pwdBox.Password);
+                App.Host.Get<RollingLogCache>().Invalidate();
+                await App.Host.Get<TodayViewModel>().LoadAsync();
+                Show(Ui.T("backup.restored"), StatusKind.Success);
+            }
+            catch (Exception ex)
+            {
+                App.Host.Get<IAppLogger>().Error("Khôi phục sao lưu mã hóa lỗi", ex);
+                Show(Ui.T("backup.encrypted.wrongPassword"), StatusKind.Error);
+            }
+        };
 
         void Render()
         {
             list.Children.Clear();
 
-            foreach (var file in manager.List().Take(5))
+            var files = manager.List().Take(5).ToList();
+            for (var idx = 0; idx < files.Count; idx++)
             {
-                var row = new Grid { ColumnSpacing = 10 };
+                var file = files[idx];
+                var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(0, 7, 0, 7) };
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var label = $"{file.CreatedAtUtc.ToLocalTime():dd/MM/yyyy HH:mm} · {(file.IsAutomatic ? Ui.T("backup.auto") : Ui.T("backup.manual"))} · {file.SizeBytes / 1024} KB";
-                row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Style = Res("BodySecondaryTextStyle") });
-                var restore = new Button { Content = Ui.T("backup.restore"), Style = Res("GhostButtonStyle") };
+                row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Style = Res("MetricLabelStyle"), TextWrapping = TextWrapping.Wrap });
+                var restore = new Button { Content = Ui.T("backup.restore"), Style = Res("MacSecondaryButtonStyle"), MinHeight = 28, Padding = new Thickness(10, 3, 10, 3) };
                 AutomationProperties.SetName(restore, $"{Ui.T("backup.restore")} {label}");
                 restore.Click += async (_, _) => await RestoreAsync(file.Path);
                 Grid.SetColumn(restore, 1);
                 row.Children.Add(restore);
-                list.Children.Add(row);
+                list.Children.Add(new Border
+                {
+                    BorderBrush = Brush("MacGroupedDividerBrush"),
+                    BorderThickness = new Thickness(0, idx == 0 ? 0 : 1, 0, 0),
+                    Child = row
+                });
             }
 
             if (list.Children.Count == 0)
             {
-                list.Children.Add(new TextBlock { Text = Ui.T("backup.none"), Style = Res("BodySecondaryTextStyle") });
+                list.Children.Add(new TextBlock { Text = Ui.T("backup.none"), Style = Res("MetricLabelStyle") });
             }
         }
 
@@ -161,24 +340,19 @@ public sealed partial class SettingsPage
         {
             try
             {
-                var confirm = await new ContentDialog
-                {
-                    XamlRoot = XamlRoot,
-                    Title = Ui.T("backup.confirm.title"),
-                    Content = new TextBlock { Text = Ui.T("backup.confirm.body"), TextWrapping = TextWrapping.Wrap },
-                    PrimaryButtonText = Ui.T("backup.restore"),
-                    CloseButtonText = Ui.T("plus.close"),
-                    DefaultButton = ContentDialogButton.Close
-                }.ShowAsync();
+                var confirm = await StudioDialogs.Create(
+                    XamlRoot,
+                    Ui.T("backup.confirm.title"),
+                    new TextBlock { Text = Ui.T("backup.confirm.body"), TextWrapping = TextWrapping.Wrap },
+                    StatusKind.Info,
+                    primaryText: Ui.T("backup.restore"),
+                    closeText: Ui.T("plus.close"),
+                    defaultButton: ContentDialogButton.Close).ShowAsync();
 
-                if (confirm != ContentDialogResult.Primary)
-                {
-                    return;
-                }
+                if (confirm != ContentDialogResult.Primary) return;
 
                 var manifest = await manager.RestoreAsync(path);
-
-                Show(Ui.Loc.Format("backup.restored", manifest.Habits, manifest.DayLogs));
+                Show(Ui.Loc.Format("backup.restored", manifest.Habits, manifest.DayLogs), StatusKind.Success);
                 try
                 {
                     await App.Host.Get<TodayViewModel>().LoadAsync();
@@ -192,12 +366,12 @@ public sealed partial class SettingsPage
             }
             catch (UnsupportedBackupException ex)
             {
-                Show(Ui.Loc.Format("backup.invalid", ex.Message), error: true);
+                Show(Ui.Loc.Format("backup.invalid", ex.Message), StatusKind.Error);
             }
             catch (Exception ex)
             {
                 App.Host.Get<IAppLogger>().Error("Khôi phục sao lưu lỗi", ex);
-                Show(Ui.T("backup.failed"), error: true);
+                Show(Ui.T("backup.failed"), StatusKind.Error);
             }
         }
 
@@ -206,13 +380,13 @@ public sealed partial class SettingsPage
             try
             {
                 var file = await manager.BackupNowAsync();
-                Show(Ui.Loc.Format("backup.done", file.Path));
+                Show(Ui.Loc.Format("backup.done", file.Path), StatusKind.Success);
                 Render();
             }
             catch (Exception ex)
             {
                 App.Host.Get<IAppLogger>().Error("Sao lưu lỗi", ex);
-                Show(Ui.T("backup.failed"), error: true);
+                Show(Ui.T("backup.failed"), StatusKind.Error);
             }
         };
 
@@ -234,15 +408,16 @@ public sealed partial class SettingsPage
 
         open.Click += (_, _) =>
         {
-            System.IO.Directory.CreateDirectory(manager.Directory);
+            Directory.CreateDirectory(manager.Directory);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{manager.Directory}\"") { UseShellExecute = true });
         };
 
-        card.Children.Add(buttons);
-        card.Children.Add(status);
-        card.Children.Add(list);
-        BuildMirrorSection(card, manager);
+        body.Children.Add(buttons);
+        body.Children.Add(statusBanner);
+        body.Children.Add(list);
         Render();
-        Wrap(card);
+        AddGroupRow(group, body, first: true);
+        BuildMirrorSection(group, manager);
+        return group.Outer;
     }
 }

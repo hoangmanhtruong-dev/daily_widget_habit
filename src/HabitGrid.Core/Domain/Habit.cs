@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using HabitGrid.Core.Domain.Phases;
+using HabitGrid.Core.Domain.Substeps;
 using HabitGrid.Core.Models;
 
 namespace HabitGrid.Core.Domain;
@@ -73,13 +75,28 @@ public sealed class Habit
     /// <summary>Lĩnh vực (Area) phân loại thói quen (tùy chọn).</summary>
     public Guid? AreaId { get; set; }
 
+    /// <summary>Danh sách bước con (checklist) của thói quen (Free tối đa 3, Pro không giới hạn).</summary>
+    public List<HabitSubstep> Substeps { get; set; } = [];
+
+    /// <summary>Danh sách giai đoạn tiến hóa (Evolving Habits — Pro).</summary>
+    public List<HabitPhase> Phases { get; set; } = [];
+
+    /// <summary>Đánh dấu thói quen nhạy cảm: tự động che tên khi bật Discreet Mode.</summary>
+    public bool IsDiscreet { get; set; }
+
+    /// <summary>Mục tiêu cuộc đời (LifeGoal) mà thói quen này nuôi dưỡng (tùy chọn, v6.0).</summary>
+    public Guid? GoalId { get; set; }
+
+    /// <summary>Thời lượng mặc định (phút) khi xếp Time-Block hoặc chạy Focus (tùy chọn, v6.0).</summary>
+    public int? DefaultDurationMinutes { get; set; }
+
     [JsonIgnore]
     public bool IsActive => DeletedAt is null && ArchivedAt is null;
 
     [JsonIgnore]
     public bool IsArchived => ArchivedAt is not null && DeletedAt is null;
 
-    /// <summary>Mục tiêu hiệu lực: Boolean, Quit và Dual luôn là 1.</summary>
+    /// <summary>Mục tiêu hiệu lực: Boolean và Quit luôn là 1; Count, Duration và Dual dùng Math.Max(1, Target.Value).</summary>
     [JsonIgnore]
-    public int EffectiveTarget => Kind is HabitKind.Boolean or HabitKind.Quit or HabitKind.Dual ? 1 : Math.Max(1, Target.Value);
+    public int EffectiveTarget => Kind is HabitKind.Boolean or HabitKind.Quit ? 1 : Math.Max(1, Target.Value);
 }

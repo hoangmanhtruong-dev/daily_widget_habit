@@ -7,6 +7,7 @@ using Xunit;
 
 namespace HabitGrid.Data.Tests.V3;
 
+[Collection("SyncOutbox")]
 public sealed class SnapshotBackupTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "habitgrid-bak-" + Guid.NewGuid().ToString("N"));
@@ -52,7 +53,7 @@ public sealed class SnapshotBackupTests : IDisposable
 
         manifest.Habits.Should().Be(2);
         manifest.DayLogs.Should().Be(5);
-        manifest.SchemaVersion.Should().Be(3);
+        manifest.SchemaVersion.Should().Be(MigrationV7ObsidianStudio.SchemaVersion);
 
         using var target = new V3Fixture();
         await CreateService(target).RestoreAsync(path);
@@ -75,6 +76,7 @@ public sealed class SnapshotBackupTests : IDisposable
     [Fact]
     public async Task Restore_ReplacesExistingData_AndQueuesEverythingForSync()
     {
+        using var _ = V3Fixture.WithSyncOutboxEnabled();
         using var source = new V3Fixture();
         await SeedAsync(source);
         var path = Path.Combine(_directory, "test.hgbackup");

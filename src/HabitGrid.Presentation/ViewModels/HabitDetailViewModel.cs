@@ -71,6 +71,12 @@ public sealed partial class HabitDetailViewModel : ObservableObject
     private int _totalDone;
 
     [ObservableProperty]
+    private bool _isTodayDone;
+
+    [ObservableProperty]
+    private string? _totalQuantity;
+
+    [ObservableProperty]
     private HeatmapData? _heatmap;
 
     [ObservableProperty]
@@ -110,6 +116,19 @@ public sealed partial class HabitDetailViewModel : ObservableObject
             var previous = _stats.CompletionRate(habit, logs, today.AddDays(-59), today.AddDays(-30));
             int? delta = rate is { } r && previous is { } p ? (int)Math.Round((r - p) * 100) : null;
 
+            var todayLog = logs.FirstOrDefault(l => l.Day == today);
+            var isTodayDone = todayLog is not null && (habit.Kind == HabitKind.Quit
+                ? (todayLog.Status != DayStatus.Failed && todayLog.Value == 0)
+                : todayLog.Value >= habit.EffectiveTarget);
+
+            long totalVal = _stats.TotalValue(logs, habit.StartDate, today);
+            string? totalQuantity = habit.Kind switch
+            {
+                HabitKind.Duration => totalVal > 0 ? (totalVal >= 60 ? $"{totalVal / 60}h {totalVal % 60}m" : $"{totalVal}m") : null,
+                HabitKind.Count => totalVal > 0 ? $"{totalVal:N0} {(string.IsNullOrEmpty(habit.Target.Unit) ? "" : habit.Target.Unit)}".Trim() : null,
+                _ => null
+            };
+
             var heatmap = HeatmapBuilder.Build(habit, logs, today, HeatmapWeeks);
             var months = BuildMonths(habit, logs, today);
             var byWeekday = _stats.RateByWeekday(habit, logs, today.AddDays(-89), today);
@@ -135,6 +154,8 @@ public sealed partial class HabitDetailViewModel : ObservableObject
                 Rate30 = rate is { } v ? (int)Math.Round(v * 100) : null;
                 RateDelta = delta;
                 TotalDone = _stats.TotalDone(logs);
+                IsTodayDone = isTodayDone;
+                TotalQuantity = totalQuantity;
                 Heatmap = heatmap;
                 StreakTimeline = timeline;
                 Replace(Months, months);
@@ -147,6 +168,24 @@ public sealed partial class HabitDetailViewModel : ObservableObject
             _logger.Error("Tải chi tiết thói quen thất bại", ex);
             ErrorMessage = ex.Message;
         }
+    }
+
+    /// <summary>Đánh dấu xong hoặc bỏ đánh dấu hôm nay trực tiếp từ trang chi tiết.</summary>
+    public async Task<bool> ToggleTodayAsync()
+    {
+        if (Habit is not { } habit)
+        {
+            return false;
+        }
+
+        var today = _dayProvider.GetToday();
+        var currentLog = await _logs.GetAsync(habit.Id, today);
+        var wasDone = currentLog is not null && (habit.Kind == HabitKind.Quit
+            ? (currentLog.Status != DayStatus.Failed && currentLog.Value == 0)
+            : currentLog.Value >= habit.EffectiveTarget);
+
+        var targetVal = wasDone ? 0 : Math.Max(1, habit.EffectiveTarget);
+        return await SaveDayAsync(today, targetVal, false, currentLog?.Note, currentLog?.Mood);
     }
 
     /// <summary>Lấy bản ghi của một ngày để mở trình sửa ngày; null nếu chưa có.</summary>

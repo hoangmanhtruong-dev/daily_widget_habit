@@ -172,9 +172,25 @@ public sealed class PlusEntitlements : IEntitlements
 {
     public int MaxActiveHabits => int.MaxValue;
 
+    public int MaxSubstepsPerHabit => int.MaxValue;
+
+    public int MaxActiveGoals => int.MaxValue;
+
     public int MaxRemindersPerHabit => HabitValidator.MaxReminders;
 
     public bool CanUseAiCoach => true;
+
+    public bool CanUseBinauralAudio => true;
+
+    public bool CanUseProProtocols => true;
+
+    public bool CanUseObsidianAndMcp => true;
+
+    public bool CanUseUnlimitedTimeBlocks => true;
+
+    public bool CanUseIssueSyncAndStandup => true;
+
+    public int MaxLocalWebhookHabits => int.MaxValue;
 
     public bool CanUseTheme(string themeId) => true;
 }
@@ -193,9 +209,25 @@ public sealed class LiveEntitlements : IEntitlements
 
     public int MaxActiveHabits => Current.MaxActiveHabits;
 
+    public int MaxSubstepsPerHabit => Current.MaxSubstepsPerHabit;
+
+    public int MaxActiveGoals => Current.MaxActiveGoals;
+
     public int MaxRemindersPerHabit => Current.MaxRemindersPerHabit;
 
     public bool CanUseAiCoach => Current.CanUseAiCoach;
+
+    public bool CanUseBinauralAudio => Current.CanUseBinauralAudio;
+
+    public bool CanUseProProtocols => Current.CanUseProProtocols;
+
+    public bool CanUseObsidianAndMcp => Current.CanUseObsidianAndMcp;
+
+    public bool CanUseUnlimitedTimeBlocks => Current.CanUseUnlimitedTimeBlocks;
+
+    public bool CanUseIssueSyncAndStandup => Current.CanUseIssueSyncAndStandup;
+
+    public int MaxLocalWebhookHabits => Current.MaxLocalWebhookHabits;
 
     private IEntitlements Current => IsPlus ? Plus : Free;
 
@@ -216,11 +248,21 @@ public sealed class LiveEntitlements : IEntitlements
 /// <summary>Quyền dùng theme: theme miễn phí, theme mở bằng level, còn lại cần Plus.</summary>
 public static class ThemeAccess
 {
+    public const string MacOS = "macos";
     public const string CandyBento = "candy-bento";
     public const string NeonNight = "neon-night";
     public const string SoftPastel = "soft-pastel";
+    public const string Obsidian = "obsidian";
 
-    public static IReadOnlySet<string> FreeThemes { get; } = new HashSet<string> { CandyBento, NeonNight };
+    // v6.0 Curated Pro Studio Themes
+    public const string MidnightTitanium = "midnight-titanium";
+    public const string TokyoRain = "tokyo-rain";
+    public const string NordicPine = "nordic-pine";
+    public const string EspressoGold = "espresso-gold";
+
+    public static IReadOnlySet<string> FreeThemes { get; } = new HashSet<string> { MacOS, Obsidian, CandyBento, NeonNight };
+
+    public static IReadOnlySet<string> ProThemes { get; } = new HashSet<string> { MidnightTitanium, TokyoRain, NordicPine, EspressoGold };
 
     /// <summary>Theme mở bằng level cho người dùng Free (người không trả tiền vẫn có thứ để đạt).</summary>
     public static IReadOnlyDictionary<string, int> LevelUnlocks { get; } = new Dictionary<string, int> { [SoftPastel] = 10 };

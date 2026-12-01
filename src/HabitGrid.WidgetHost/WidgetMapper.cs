@@ -6,10 +6,10 @@ namespace HabitGrid.WidgetHost;
 /// <summary>Chuyển thói quen/nhật ký v3 sang mô hình v1 mà <c>WidgetViewModel</c> hiểu.</summary>
 public static class WidgetMapper
 {
-    public static V1.Habit ToWidgetHabit(Habit habit) => new()
+    public static V1.Habit ToWidgetHabit(Habit habit, bool globalDiscreet = false) => new()
     {
         Id = habit.Id,
-        Name = habit.Name,
+        Name = WidgetStyle.MaskName(habit.Name, habit.IsDiscreet, globalDiscreet),
         Kind = habit.Kind == HabitKind.Boolean ? V1.HabitKind.Boolean : V1.HabitKind.Count,
         Target = habit.Kind == HabitKind.Boolean ? 1 : habit.EffectiveTarget,
         ScheduleMask = V1.DayOfWeekMask.AllWeek,

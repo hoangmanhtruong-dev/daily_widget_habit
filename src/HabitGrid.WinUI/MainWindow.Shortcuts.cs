@@ -21,6 +21,11 @@ public sealed partial class MainWindow
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         AddAccelerator(VirtualKey.K, async () => await ShowPaletteAsync());
         AddAccelerator(VirtualKey.N, async () => await AddHabitAsync());
+        AddAccelerator(VirtualKey.Number1, () => { Navigate(PageKeys.Today); return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Number2, () => { Navigate(PageKeys.Planner); return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Number3, () => { Navigate(PageKeys.Goals); return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Number4, () => { Navigate(PageKeys.Focus); return Task.CompletedTask; });
+        AddAccelerator(VirtualKey.Number5, () => { Navigate(PageKeys.Insights); return Task.CompletedTask; });
         AddAccelerator(Comma, () =>
         {
             Navigate(PageKeys.Settings);
@@ -121,7 +126,9 @@ public sealed partial class MainWindow
     {
         var commands = new List<PaletteCommand>
         {
-            new(PaletteKind.Page, Ui.T("nav.today"), PageKeys.Today, "📅"),
+            new(PaletteKind.Page, Ui.T("nav.today"), PageKeys.Today, "🏠"),
+            new(PaletteKind.Page, Ui.T("nav.planner"), PageKeys.Planner, "🗓"),
+            new(PaletteKind.Page, Ui.T("nav.goals"), PageKeys.Goals, "🎯"),
             new(PaletteKind.Page, Ui.T("nav.habits"), PageKeys.Habits, "📋"),
             new(PaletteKind.Page, Ui.T("nav.calendar"), PageKeys.Calendar, "📅"),
             new(PaletteKind.Page, Ui.T("nav.journal"), PageKeys.Journal, "📝"),

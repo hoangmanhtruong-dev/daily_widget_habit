@@ -80,6 +80,55 @@ public sealed class LocalizerTests
         template.Name("ko").Should().Be(template.NameEn);
     }
 
+    [Theory]
+    [InlineData("en", 0, "0 days")]
+    [InlineData("en", 1, "1 day")]
+    [InlineData("en", 2, "2 days")]
+    [InlineData("en", 7, "7 days")]
+    [InlineData("vi", 1, "1 ngày")]
+    [InlineData("vi", 3, "3 ngày")]
+    [InlineData("ja", 1, "1日")]
+    [InlineData("ko", 1, "1일")]
+    public void FormatDays_UsesSingularAndPluralCorrectly(string language, int count, string expected)
+    {
+        var loc = new Localizer();
+        loc.SetLanguage(language);
+
+        loc.FormatDays(count).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("en", 0, "❄ 0 freezes")]
+    [InlineData("en", 1, "❄ 1 freeze")]
+    [InlineData("en", 2, "❄ 2 freezes")]
+    [InlineData("vi", 0, "❄ 0 freeze")]
+    [InlineData("vi", 1, "❄ 1 freeze")]
+    [InlineData("ja", 1, "❄ フリーズ 1")]
+    [InlineData("ko", 1, "❄ 프리즈 1")]
+    public void FormatFreezes_UsesSingularAndPluralCorrectly(string language, int count, string expected)
+    {
+        var loc = new Localizer();
+        loc.SetLanguage(language);
+
+        loc.FormatFreezes(count).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("en", 1, "streak.week", "streak.weeks", "1 week")]
+    [InlineData("en", 2, "streak.week", "streak.weeks", "2 weeks")]
+    [InlineData("en", 1, "streak.month", "streak.months", "1 month")]
+    [InlineData("en", 3, "streak.month", "streak.months", "3 months")]
+    [InlineData("en", 1, "quit.clean.one", "quit.clean", "1 day clean")]
+    [InlineData("en", 5, "quit.clean.one", "quit.clean", "5 days clean")]
+    public void Plural_SelectsSingularForOneAndPluralOtherwise(
+        string language, int count, string singularKey, string pluralKey, string expected)
+    {
+        var loc = new Localizer();
+        loc.SetLanguage(language);
+
+        loc.Plural(count, singularKey, pluralKey).Should().Be(expected);
+    }
+
     private static Dictionary<string, string> ReadResx(string path)
     {
         File.Exists(path).Should().BeTrue($"missing resx file: {path}");

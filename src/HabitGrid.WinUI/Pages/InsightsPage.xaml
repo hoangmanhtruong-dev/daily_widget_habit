@@ -1,7 +1,20 @@
 <Page
     x:Class="HabitGrid.WinUI.Pages.InsightsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
 
-    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" />
+    <Grid RowDefinitions="Auto,*">
+        <Border Style="{StaticResource SubHubSegmentedBar}" HorizontalAlignment="Left" Margin="20,10,20,2">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button x:Name="TabAnalytics" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                        FontSize="12.5" FontWeight="SemiBold" Click="OnTabAnalyticsClick" />
+                <Button x:Name="TabBuddy" Padding="14,6" MinWidth="0" CornerRadius="9" BorderThickness="0"
+                        FontSize="12.5" FontWeight="SemiBold" Click="OnTabBuddyClick" />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" x:Name="Scroll" MaxWidth="1260" HorizontalAlignment="Stretch" VerticalScrollBarVisibility="Auto" Background="Transparent" />
+        <Frame Grid.Row="1" x:Name="BuddyFrame" Visibility="Collapsed" Margin="0,0,0,0" />
+    </Grid>
 </Page>

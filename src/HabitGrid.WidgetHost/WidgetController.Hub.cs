@@ -146,17 +146,62 @@ public sealed partial class WidgetController
     private readonly HashSet<string> _remindersShown = [];
     private readonly List<(string Id, DateTime DueAt, HabitGrid.Core.Domain.Reminders.ToastKind Kind, IReadOnlyList<Guid> Ids, DateOnly Day)> _islandSnoozed = [];
 
+    /// <summary>Hiển thị card thông báo góc dưới-phải đồng bộ Graphite Teal (gọi từ IPC hoặc lịch nhắc nội bộ).</summary>
+    public void ShowCornerToast(HabitGrid.Platform.Ipc.ReminderToastPayload payload)
+    {
+        var dark = IsSystemDark();
+        Func<string, Task>? onAction = null;
+
+        if (!string.IsNullOrWhiteSpace(payload.ActionIdsCsv))
+        {
+            var idsCsv = payload.ActionIdsCsv;
+            var day = string.IsNullOrWhiteSpace(payload.Day)
+                ? CurrentDay().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : payload.Day;
+            var kind = string.IsNullOrWhiteSpace(payload.Kind) ? "Reminder" : payload.Kind;
+
+            onAction = async action =>
+            {
+                var args = new CommunityToolkit.WinUI.Notifications.ToastArguments()
+                    .Add("action", action)
+                    .Add("ids", idsCsv)
+                    .Add("day", day)
+                    .Add("kind", kind);
+                await Toasts.HandleAsync(args, OpenMainApp);
+
+                if (action == "snooze")
+                {
+                    var parsedIds = idsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty)
+                        .Where(g => g != Guid.Empty)
+                        .ToList();
+                    var parsedDay = DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                        ? d
+                        : CurrentDay();
+                    var parsedKind = Enum.TryParse<HabitGrid.Core.Domain.Reminders.ToastKind>(kind, out var tk)
+                        ? tk
+                        : HabitGrid.Core.Domain.Reminders.ToastKind.Reminder;
+
+                    if (parsedIds.Count > 0)
+                    {
+                        _islandSnoozed.Add(($"ipc:{DateTime.Now.Ticks}", DateTime.Now.AddMinutes(30), parsedKind, parsedIds, parsedDay));
+                    }
+                }
+
+                await RefreshAsync();
+                _ = NotifyWinUiAsync(HabitGrid.Platform.Ipc.IpcMessageKinds.DataChanged);
+            };
+        }
+
+        _cornerToasts.Show(payload, dark, onAction, OpenMainApp);
+    }
+
     /// <summary>
-    /// Nhắc nhở đến giờ thì bung ra từ viên thuốc Island với hai nút "Xong" / "Để sau". Toast Windows vẫn được lên lịch như cũ làm dự phòng
-    /// (khi widget không chạy hoặc đang bận); bấm nút trên viên thuốc thì toast cùng tag bị xoá khỏi Trung tâm thông báo.
+    /// Nhắc nhở đến giờ thì hiện thẻ thông báo Graphite Teal góc dưới-phải (kèm xung báo trên Island nếu đang ở TopCenter).
+    /// Toast Windows vẫn được lên lịch dự phòng khi WidgetHost tắt; khi WidgetHost đang chạy sẽ gỡ toast Windows cùng tag để không lặp đôi.
     /// </summary>
     private async Task ShowDueIslandRemindersAsync(DateTime now)
     {
-        if (_placement != WidgetPlacementMode.TopCenter || _hub is not { } hub || !hub.CanPeek)
-        {
-            return;
-        }
-
         var due = Toasts.LastPlan
             .Where(p => p.Kind != HabitGrid.Core.Domain.Reminders.ToastKind.MorningSummary && now >= p.At && now < p.At.AddMinutes(3) && !_remindersShown.Contains(p.Id))
             .Select(p => (p.Id, p.Kind, Ids: p.HabitIds, Day: DateOnly.FromDateTime(p.At)))
@@ -178,43 +223,68 @@ public sealed partial class WidgetController
         }
 
         var ids = open.Select(i => i.Id).ToList();
-        var title = ToastScheduler.TitleFor(due.Kind, open.Select(i => i.Name).ToList());
+        var maskedNames = open.Select(i => WidgetStyle.MaskName(i.Name, i.Habit.IsDiscreet, _discreet)).ToList();
+        var title = ToastScheduler.TitleFor(due.Kind, maskedNames);
+        var bodyLines = maskedNames.Take(3).Select(n => "• " + n).ToList();
+        if (maskedNames.Count > 3)
+        {
+            bodyLines.Add(HostText.AndMore(maskedNames.Count - 3));
+        }
+
         var csv = string.Join(',', ids);
         var day = due.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var id = due.Id;
         var kind = due.Kind;
 
-        async Task ActAsync(string action)
+        // Xoá bản Windows native toast cùng tag để không hiện 2 thông báo cùng lúc khi WidgetHost đang phục vụ Graphite Teal card.
+        try
         {
-            var args = new CommunityToolkit.WinUI.Notifications.ToastArguments()
-                .Add("action", action).Add("ids", csv).Add("day", day).Add("kind", kind.ToString());
-            await Toasts.HandleAsync(args, OpenMainApp);
-
-            try
+            var notifier = CommunityToolkit.WinUI.Notifications.ToastNotificationManagerCompat.CreateToastNotifier();
+            foreach (var scheduled in notifier.GetScheduledToastNotifications().Where(t => t.Group == ToastScheduler.Group && t.Tag == id).ToList())
             {
-                CommunityToolkit.WinUI.Notifications.ToastNotificationManagerCompat.History.Remove(id, ToastScheduler.Group);
+                notifier.RemoveFromSchedule(scheduled);
             }
-            catch (Exception)
-            {
-                // Toast chưa hiện/đã bị xoá: không sao.
-            }
-
-            if (action == "snooze")
-            {
-                _islandSnoozed.Add((id + ":later:" + now.Ticks, DateTime.Now.AddMinutes(30), kind, ids, due.Day));
-            }
-
-            await RefreshAsync();
+            CommunityToolkit.WinUI.Notifications.ToastNotificationManagerCompat.History.Remove(id, ToastScheduler.Group);
+        }
+        catch (Exception)
+        {
+            // Bỏ qua nếu nền tảng thông báo bị tắt hoặc không có toast đang chờ.
         }
 
-        if (hub.ShowReminder(title, () => ActAsync("done"), () => ActAsync("snooze")))
-        {
-            _remindersShown.Add(due.Id);
+        var payload = new HabitGrid.Platform.Ipc.ReminderToastPayload(
+            Title: title,
+            Body: string.Join('\n', bodyLines),
+            ActionIdsCsv: csv,
+            Day: day,
+            Kind: kind.ToString(),
+            CanPlusOne: open.Count == 1 && open[0].IsNumeric,
+            CanSkip: open.Count == 1,
+            IsStreakRescue: kind == HabitGrid.Core.Domain.Reminders.ToastKind.StreakRescue);
 
-            if (_remindersShown.Count > 300)
+        ShowCornerToast(payload);
+        _remindersShown.Add(id);
+
+        if (_placement == WidgetPlacementMode.TopCenter && _hub is { CanPeek: true } hub)
+        {
+            async Task ActFromIslandAsync(string action)
             {
-                _remindersShown.Clear();
+                var args = new CommunityToolkit.WinUI.Notifications.ToastArguments()
+                    .Add("action", action).Add("ids", csv).Add("day", day).Add("kind", kind.ToString());
+                await Toasts.HandleAsync(args, OpenMainApp);
+                if (action == "snooze")
+                {
+                    _islandSnoozed.Add((id + ":later:" + now.Ticks, DateTime.Now.AddMinutes(30), kind, ids, due.Day));
+                }
+                await RefreshAsync();
+                _ = NotifyWinUiAsync(HabitGrid.Platform.Ipc.IpcMessageKinds.DataChanged);
             }
+
+            hub.ShowReminder(title, () => ActFromIslandAsync("done"), () => ActFromIslandAsync("snooze"));
+        }
+
+        if (_remindersShown.Count > 300)
+        {
+            _remindersShown.Clear();
         }
     }
 
@@ -250,6 +320,7 @@ public sealed partial class WidgetController
         }
 
         _hub.Placement = _placement;
+        _hub.GlobalDiscreet = _discreet;
         var buddy = await Data().BuddyAsync();
         var goals = sections.HasFlag(HubSection.Goals) ? await Data().GoalsAsync() : null;
         var grid = sections.HasFlag(HubSection.Grid) ? await Data().MultiGridAsync() : null;
@@ -259,7 +330,21 @@ public sealed partial class WidgetController
 
     private async Task<HubWidgetWindow> CreateHubAsync()
     {
-        var window = new HubWidgetWindow { Placement = _placement, EditMode = _editApplied, OnToggle = item => ActAsync(item, 0), OnAdjust = ActAsync, OnToggleQuickTodo = ToggleQuickTodoFromHubAsync, FocusProvider = FocusSnapshotNow, OnAddHabit = AddHabitAsync, OnStartFocus = StartFocusFromPanelAsync, OnStopFocus = Focus.StopAsync, OnOpenApp = () => OpenMainApp?.Invoke(), HotKeyText = () => HotKeyDescription };
+        var window = new HubWidgetWindow
+        {
+            Placement = _placement,
+            EditMode = _editApplied,
+            OnToggle = item => ActAsync(item, 0),
+            OnAdjust = ActAsync,
+            OnToggleQuickTodo = ToggleQuickTodoFromHubAsync,
+            FocusProvider = FocusSnapshotNow,
+            OnAddHabit = AddHabitAsync,
+            OnStartFocus = StartFocusFromPanelAsync,
+            OnStopFocus = Focus.StopAsync,
+            OnOpenApp = () => OpenMainApp?.Invoke(),
+            OnChangePlacement = SetPlacementAsync,
+            HotKeyText = () => HotKeyDescription
+        };
         window.Show();
         window.StartLiveActivities();
         window.Moved += async (_, _) =>
@@ -283,7 +368,7 @@ public sealed partial class WidgetController
     private async Task<string?> AddHabitAsync(string name, int target)
     {
         await IsPlusAsync();
-        var service = new HabitGrid.Presentation.ViewModels.HabitCreationService(_habits, new HabitGrid.Core.Services.DayProvider(TimeSpan.Zero), _entitlements);
+        var service = new HabitGrid.Presentation.ViewModels.HabitCreationService(_habits, _dayProvider, _entitlements);
         var draft = new HabitGrid.Presentation.ViewModels.HabitDraft(
             name,
             HabitGrid.Core.Domain.HabitIcon.Emoji("✨"),
@@ -297,6 +382,7 @@ public sealed partial class WidgetController
         }
 
         await RefreshAsync();
+        _ = NotifyWinUiAsync(HabitGrid.Platform.Ipc.IpcMessageKinds.DataChanged);
         return null;
     }
 
@@ -307,6 +393,7 @@ public sealed partial class WidgetController
     {
         await _quick.ToggleQuickTodoAsync(todo);
         await RefreshAsync();
+        _ = NotifyWinUiAsync(HabitGrid.Platform.Ipc.IpcMessageKinds.DataChanged);
     }
 
     /// <summary>Phiên Focus hiện tại (nếu đang làm hoặc nghỉ) cho đồng hồ trên viên thuốc.</summary>
@@ -346,14 +433,17 @@ public sealed partial class WidgetController
         await EnsureIslandPositionAsync();
     }
 
-    /// <summary>Đổi vị trí widget gộp (chỉ dùng cho tự kiểm tra trên CI): ghi cài đặt rồi áp ngay như nhịp poll.</summary>
-    public async Task SetPlacementForTestAsync(WidgetPlacementMode placement)
+    /// <summary>Đổi vị trí widget gộp (từ menu chuột phải trên widget hoặc tự kiểm tra trên CI): ghi cài đặt rồi áp ngay.</summary>
+    public async Task SetPlacementAsync(WidgetPlacementMode placement)
     {
         await _settings.SetAsync(WidgetPlacements.SettingKey, WidgetPlacements.ToStored(placement));
         await ApplyPlacementAsync(initial: false);
         await ApplyPinChoiceAsync(initial: false);
         await SyncHubAsync();
     }
+
+    /// <summary>Đổi vị trí widget gộp (chỉ dùng cho tự kiểm tra trên CI).</summary>
+    public Task SetPlacementForTestAsync(WidgetPlacementMode placement) => SetPlacementAsync(placement);
 
     /// <summary>Đổi chế độ hiển thị (chỉ dùng cho tự kiểm tra trên CI).</summary>
     public async Task SetLayoutForTestAsync(WidgetLayoutMode mode)

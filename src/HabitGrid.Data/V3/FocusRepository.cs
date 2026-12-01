@@ -5,8 +5,7 @@ using Sql = HabitGrid.Data.Repositories.SqlMapping;
 namespace HabitGrid.Data.V3;
 
 /// <summary>
-/// Nhật ký phiên Focus, lưu trong bảng sự kiện <c>xp_events</c> có sẵn của lược đồ v3 (không cần đổi lược đồ):
-/// <c>kind = "focus"</c>, <c>amount</c> = số phút, <c>occurred_at</c> = lúc kết thúc. Mỗi phiên vào outbox để đồng bộ.
+/// Nhật ký phiên Focus, lưu chính thức trong bảng <c>focus_sessions</c> (Schema v6).
 /// </summary>
 public sealed class FocusRepository : RepositoryBase, IFocusRepository
 {
@@ -21,17 +20,18 @@ public sealed class FocusRepository : RepositoryBase, IFocusRepository
     {
         await using var connection = await Database.OpenConnectionAsync();
         await using var command = Command(connection, null,
-            "SELECT id, amount, occurred_at, habit_id FROM xp_events WHERE kind = $kind ORDER BY occurred_at;");
-        command.Parameters.AddWithValue("$kind", Kind);
+            "SELECT id, habit_id, mode, started_at, ended_at, work_seconds FROM focus_sessions ORDER BY started_at;");
         await using var reader = await command.ExecuteReaderAsync(ct);
         var list = new List<FocusRecord>();
 
         while (await reader.ReadAsync(ct))
         {
-            var minutes = reader.GetInt32(1);
-            var ended = Sql.ToTimestamp(reader.GetString(2));
-            Guid? habit = reader.IsDBNull(3) ? null : Guid.Parse(reader.GetString(3));
-            list.Add(new FocusRecord(Guid.Parse(reader.GetString(0)), habit, ended.AddMinutes(-minutes), ended, minutes, FocusMode.Pomodoro));
+            Guid? habit = reader.IsDBNull(1) ? null : Guid.Parse(reader.GetString(1));
+            var mode = (FocusMode)reader.GetInt32(2);
+            var started = Sql.ToTimestamp(reader.GetString(3));
+            var ended = Sql.ToTimestamp(reader.GetString(4));
+            var minutes = Math.Max(1, reader.GetInt32(5) / 60);
+            list.Add(new FocusRecord(Guid.Parse(reader.GetString(0)), habit, started, ended, minutes, mode));
         }
 
         return list;
@@ -46,22 +46,23 @@ public sealed class FocusRepository : RepositoryBase, IFocusRepository
         {
             var hlc = Clock.Now();
             using var command = Command(connection, transaction, """
-                INSERT INTO xp_events (id, kind, amount, occurred_at, habit_id, hlc)
-                VALUES ($id, $kind, $amount, $at, $habit, $hlc);
+                INSERT INTO focus_sessions (id, habit_id, mode, started_at, ended_at, work_seconds, completed, hlc)
+                VALUES ($id, $habit, $mode, $started, $ended, $seconds, 1, $hlc);
                 """);
-            command.Parameters.AddWithValue("$id", record.Id.ToString());
-            command.Parameters.AddWithValue("$kind", Kind);
-            command.Parameters.AddWithValue("$amount", record.Minutes);
-            command.Parameters.AddWithValue("$at", Sql.ToSqlTimestamp(record.EndedAtUtc));
-            command.Parameters.AddWithValue("$habit", (object?)record.HabitId?.ToString() ?? DBNull.Value);
+            command.Parameters.AddWithValue("$id", record.Id.ToString("D"));
+            command.Parameters.AddWithValue("$habit", (object?)record.HabitId?.ToString("D") ?? DBNull.Value);
+            command.Parameters.AddWithValue("$mode", (int)record.Mode);
+            command.Parameters.AddWithValue("$started", Sql.ToSqlTimestamp(record.StartedAtUtc));
+            command.Parameters.AddWithValue("$ended", Sql.ToSqlTimestamp(record.EndedAtUtc));
+            command.Parameters.AddWithValue("$seconds", record.Minutes * 60);
             command.Parameters.AddWithValue("$hlc", hlc.ToString());
             command.ExecuteNonQuery();
 
-            Enqueue(connection, transaction, "xp_events", record.Id.ToString(), "upsert",
-                new { id = record.Id, kind = Kind, amount = record.Minutes, occurredAt = record.EndedAtUtc, habitId = record.HabitId, version = hlc }, hlc);
+            Enqueue(connection, transaction, "focus_sessions", record.Id.ToString("D"), "upsert",
+                new { id = record.Id, habitId = record.HabitId, mode = record.Mode, startedAt = record.StartedAtUtc, endedAt = record.EndedAtUtc, minutes = record.Minutes, version = hlc }, hlc);
             return 0;
         });
 
-        Publish(DataEntity.XpEvent, record.Id.ToString());
+        Publish(DataEntity.XpEvent, record.Id.ToString("D"));
     }
 }

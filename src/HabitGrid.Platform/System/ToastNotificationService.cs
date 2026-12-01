@@ -17,21 +17,25 @@ public sealed class ToastNotificationService : IToastNotificationService
         try
         {
             var escapedName = global::System.Security.SecurityElement.Escape(habitName);
-            var streakText = currentStreak > 0
-                ? $"Chuỗi hiện tại: {currentStreak} ngày liên tiếp. Hãy giữ vững nhé!"
-                : "Hôm nay bạn chưa hoàn thành. Hãy bắt đầu ngay!";
+            var isVi = global::System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "vi";
+            var streakText = isVi
+                ? (currentStreak > 0 ? $"Chuỗi hiện tại: {currentStreak} ngày liên tiếp. Hãy giữ vững nhé!" : "Hôm nay bạn chưa hoàn thành. Hãy bắt đầu ngay!")
+                : (currentStreak > 0 ? $"Current streak: {currentStreak} day(s) in a row. Keep it going!" : "Not completed yet today. Start now!");
+            var heading = isVi ? $"Đến giờ cho thói quen: {escapedName}! 🎯" : $"Time for habit: {escapedName}! 🎯";
+            var doneText = isVi ? "Đã xong" : "Done";
+            var snoozeText = isVi ? "Để sau 1 giờ" : "Snooze 1h";
 
             var xml = $"""
 <toast scenario="reminder">
   <visual>
     <binding template="ToastGeneric">
-      <text>Đến giờ cho thói quen: {escapedName}! 🎯</text>
+      <text>{heading}</text>
       <text>{streakText}</text>
     </binding>
   </visual>
   <actions>
-    <action content="Đã xong" arguments="action=checkin&amp;habitId={habitId}" activationType="foreground"/>
-    <action content="Để sau 1 giờ" arguments="action=snooze&amp;habitId={habitId}" activationType="foreground"/>
+    <action content="{doneText}" arguments="action=checkin&amp;habitId={habitId}" activationType="foreground"/>
+    <action content="{snoozeText}" arguments="action=snooze&amp;habitId={habitId}" activationType="foreground"/>
   </actions>
 </toast>
 """;

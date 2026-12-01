@@ -1,11 +1,39 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.Insights;
+using HabitGrid.Core.Domain.Momentum;
+using HabitGrid.Core.Domain.Phases;
+using HabitGrid.Core.Domain.Substeps;
 using HabitGrid.Presentation.Services;
 using IDayProvider = HabitGrid.Core.Services.IDayProvider;
 
 namespace HabitGrid.Presentation.ViewModels;
+
+public enum TodayViewMode
+{
+    Compact,
+    Tile,
+    Matrix
+}
+
+public enum TodayFilter
+{
+    All,
+    Pending,
+    Done
+}
+
+public enum UndoKind
+{
+    Checked,
+    Unchecked,
+    Adjusted,
+    Skipped,
+    Unskipped
+}
 
 /// <summary>Một thẻ thói quen trên trang Hôm nay. Được tái sử dụng giữa các lần tải để giao diện chạy được hiệu ứng khi giá trị đổi.</summary>
 public sealed partial class HabitTodayItem : ObservableObject
@@ -27,12 +55,19 @@ public sealed partial class HabitTodayItem : ObservableObject
 
     public HabitKind Kind => Habit.Kind;
 
-    public int Target => Habit.EffectiveTarget;
+    public int Target => PhaseEvaluation?.EffectiveTarget ?? Habit.EffectiveTarget;
 
-    public string? Unit => Habit.Target.Unit;
+    public string? Unit => PhaseEvaluation?.EffectiveUnit ?? Habit.Target.Unit;
+
+    public bool HasSubsteps => Habit.Substeps.Count > 0;
+
+    public bool IsDiscreet => Habit.IsDiscreet;
 
     [ObservableProperty]
     private int _value;
+
+    [ObservableProperty]
+    private int _negativeValue;
 
     [ObservableProperty]
     private DayStatus _status;
@@ -46,13 +81,50 @@ public sealed partial class HabitTodayItem : ObservableObject
     [ObservableProperty]
     private bool _atRisk;
 
+    [ObservableProperty]
+    private bool _isAtRiskForSecondMiss;
+
+    [ObservableProperty]
+    private bool _canGentleRepair;
+
+    [ObservableProperty]
+    private int _momentumScore;
+
+    [ObservableProperty]
+    private MomentumTrend _momentumTrend;
+
+    [ObservableProperty]
+    private IReadOnlyList<MomentumPoint> _momentumCurve = [];
+
+    [ObservableProperty]
+    private SubstepProgress? _substepProgress;
+
+    [ObservableProperty]
+    private IReadOnlyList<Guid> _completedSubstepIds = [];
+
+    [ObservableProperty]
+    private string? _phaseLabel;
+
+    [ObservableProperty]
+    private PhaseEvaluation? _phaseEvaluation;
+
     /// <summary>Thói quen vượt giới hạn gói Free sau khi hạ cấp: xem được, không check-in được (SPEC-V2-10 §5).</summary>
     [ObservableProperty]
     private bool _isReadOnly;
 
+    /// <summary>Thói quen được ghim làm Mục tiêu trọng tâm hôm nay.</summary>
+    [ObservableProperty]
+    private bool _isGoalOfDay;
+
+    /// <summary>Ghi chú của ngày đang xem (nếu có).</summary>
+    [ObservableProperty]
+    private string? _todayNote;
+
     /// <summary>Trạng thái 7 ngày kết thúc ở ngày đang xem (cũ → mới), dùng cho mini heatmap.</summary>
     [ObservableProperty]
     private IReadOnlyList<DayStatus> _lastSevenDays = [];
+
+    public bool HasNote => !string.IsNullOrWhiteSpace(TodayNote);
 
     public bool IsDone => Status == DayStatus.Done;
 
@@ -75,6 +147,8 @@ public sealed partial class HabitTodayItem : ObservableObject
 
     partial void OnValueChanged(int value) => OnPropertyChanged(nameof(Progress));
 
+    partial void OnTodayNoteChanged(string? value) => OnPropertyChanged(nameof(HasNote));
+
     partial void OnStatusChanged(DayStatus value)
     {
         OnPropertyChanged(nameof(IsDone));
@@ -90,7 +164,7 @@ public sealed record TodayGroup(TimeOfDay TimeOfDay, IReadOnlyList<HabitTodayIte
 public sealed record DayBubble(DateOnly Day, double? Fraction, bool IsToday, bool IsSelected, bool IsFuture);
 
 /// <summary>Thao tác gần nhất để hoàn tác.</summary>
-public sealed record UndoEntry(Guid HabitId, string HabitName, DateOnly Day, DayLog? Previous);
+public sealed record UndoEntry(Guid HabitId, string HabitName, DateOnly Day, DayLog? Previous, UndoKind Kind = UndoKind.Checked);
 
 public enum BuddyMood
 {
@@ -106,6 +180,9 @@ public enum BuddyMood
 /// </summary>
 public sealed partial class TodayViewModel : ObservableObject, IDisposable
 {
+    public const int MaxStackRules = 20;
+    public const int MaxLogValue = 100000;
+
     private readonly IHabitRepository _habits;
     private readonly IDayLogRepository _logs;
     private readonly IDayProvider _dayProvider;
@@ -116,14 +193,44 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
     private readonly IAppLogger _logger;
     private readonly IProfileRepository? _profile;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, byte> _pendingHabits = new();
     private IReadOnlySet<Guid> _readOnly = new HashSet<Guid>();
+    private List<HabitTodayItem> _lastScheduled = [];
+    private List<HabitTodayItem> _lastUnscheduled = [];
 
     /// <summary>Nguồn danh sách thói quen chỉ đọc (settings dùng chung); null = không giới hạn.</summary>
     public ISettingsStore? Settings { get; init; }
+
+    /// <summary>Dịch vụ ghim Mục tiêu trọng tâm hôm nay (tùy chọn).</summary>
+    public GoalOfTheDayService? GoalOfDay { get; init; }
+
+    /// <summary>Dịch vụ tạo thói quen nhanh từ thanh Quick-Add (tùy chọn).</summary>
+    public HabitCreationService? Creation { get; init; }
+
+    /// <summary>Đầu mối check-in hợp nhất v5.0 (XP + Xu + Momentum + Phase + Stacking).</summary>
+    public CheckInOrchestrator? Orchestrator { get; init; }
+
+    /// <summary>Bộ đệm 370 ngày tránh truy vấn N+1.</summary>
+    public RollingLogCache? LogCache { get; init; }
+
+    /// <summary>Dịch vụ Quick To-Do Inbox (tự động Rollover việc tồn sang hôm nay).</summary>
+    public QuickTodoService? QuickTodos { get; init; }
+
+    /// <summary>Dịch vụ Sửa chuỗi thân thiện (Gentle Repair).</summary>
+    public GentleRepairService? GentleRepair { get; init; }
+
+    /// <summary>Ví xu thưởng sống động.</summary>
+    public RewardService? Rewards { get; init; }
+
+    /// <summary>Nguồn dữ liệu Focus cho Smart Local Coach (tùy chọn).</summary>
+    public IFocusRepository? Focus { get; init; }
+
     private readonly Dictionary<Guid, HabitTodayItem> _items = [];
     private string _structure = string.Empty;
     private int _writes;
     private bool _disposed;
+    private bool _viewModeLoaded;
+    private DateOnly _lastRolloverDay;
 
     public TodayViewModel(
         IHabitRepository habits,
@@ -163,6 +270,12 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
 
     /// <summary>Dải tuần hiện tại (Thứ Hai → Chủ Nhật).</summary>
     public ObservableCollection<DayBubble> Week { get; } = [];
+
+    /// <summary>Danh sách Quick To-Do của ngày đang xem (đã tự động Rollover việc tồn).</summary>
+    public ObservableCollection<QuickTodo> TodayTodos { get; } = [];
+
+    /// <summary>Các thói quen đang có nguy cơ lỡ 2 ngày liên tiếp (Never Miss Twice).</summary>
+    public ObservableCollection<HabitTodayItem> AtRiskItems { get; } = [];
 
     /// <summary>Hôm nay thật (theo mốc chuyển ngày).</summary>
     public DateOnly Today { get; private set; }
@@ -209,6 +322,63 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _level = 1;
 
+    [ObservableProperty]
+    private TodayFilter _filter = TodayFilter.All;
+
+    [ObservableProperty]
+    private bool _sortUncheckedFirst;
+
+    [ObservableProperty]
+    private Guid? _goalOfDayHabitId;
+
+    [ObservableProperty]
+    private bool _hasVisibleItems;
+
+    [ObservableProperty]
+    private int _scheduledCount;
+
+    [ObservableProperty]
+    private int _pendingCount;
+
+    [ObservableProperty]
+    private int _doneFilterCount;
+
+    [ObservableProperty]
+    private int _coinsBalance;
+
+    [ObservableProperty]
+    private int _overallMomentum;
+
+    [ObservableProperty]
+    private MomentumResult? _overallMomentumResult;
+
+    [ObservableProperty]
+    private CoachRecommendation? _topCoachTip;
+
+    [ObservableProperty]
+    private TodayViewMode _viewMode = TodayViewMode.Compact;
+
+    [ObservableProperty]
+    private HabitTodayItem? _selectedHabit;
+
+    [ObservableProperty]
+    private bool _hasAtRiskHabits;
+
+    [ObservableProperty]
+    private IReadOnlyList<Habit> _activeStackChain = [];
+
+    [ObservableProperty]
+    private string? _repairStatusMessage;
+
+    [ObservableProperty]
+    private bool _repairFailed;
+
+    [ObservableProperty]
+    private DateOnly? _lastRepairedDay;
+
+    [ObservableProperty]
+    private Guid? _lastRepairHabitId;
+
     public double ProgressFraction => TotalCount == 0 ? 0 : DoneCount / (double)TotalCount;
 
     public bool AllDone => TotalCount > 0 && DoneCount == TotalCount;
@@ -229,12 +399,18 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
 
     partial void OnLastActionChanged(UndoEntry? value) => OnPropertyChanged(nameof(CanUndo));
 
+    partial void OnFilterChanged(TodayFilter value) => RebuildGroups();
+
+    partial void OnSortUncheckedFirstChanged(bool value) => RebuildGroups();
+
     private void RaiseProgress()
     {
         OnPropertyChanged(nameof(ProgressFraction));
         OnPropertyChanged(nameof(AllDone));
         OnPropertyChanged(nameof(BuddyMood));
     }
+
+    public void ClearUndo() => LastAction = null;
 
     // ------------------------------------------------------------------ chọn ngày
 
@@ -245,6 +421,11 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         if (day > today)
         {
             return;
+        }
+
+        if (SelectedDay != day)
+        {
+            LastAction = null;
         }
 
         SelectedDay = day;
@@ -270,13 +451,41 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             var selected = SelectedDay == default || rolledOver && SelectedDay == Today || SelectedDay > today ? today : SelectedDay;
 
             var habits = await _habits.GetAllActiveAsync();
-            var logsByHabit = new Dictionary<Guid, IReadOnlyList<DayLog>>();
+            var habitIds = habits.Select(h => h.Id).ToList();
+            var logsByHabit = LogCache is not null
+                ? await LogCache.GetForHabitsAsync(habitIds, today)
+                : await _logs.GetAllForHabitsAsync(habitIds);
 
-            foreach (var habit in habits)
+            if (!_viewModeLoaded && Settings is not null)
             {
-                logsByHabit[habit.Id] = await _logs.GetAllForHabitAsync(habit.Id);
+                _viewModeLoaded = true;
+                var rawMode = await Settings.GetAsync(SettingKeys.TodayViewMode);
+                if (Enum.TryParse<TodayViewMode>(rawMode, ignoreCase: true, out var parsedMode))
+                {
+                    ViewMode = parsedMode;
+                }
             }
 
+            IReadOnlyList<QuickTodo> todos = [];
+            if (QuickTodos is not null)
+            {
+                if (_lastRolloverDay != today)
+                {
+                    await QuickTodos.RolloverPastIncompleteAsync(today);
+                    _lastRolloverDay = today;
+                }
+
+                todos = await QuickTodos.GetForDayAsync(selected);
+            }
+
+            var coins = Rewards is null ? CoinsBalance : await Rewards.GetBalanceAsync();
+            var allLogsList = logsByHabit.Values.SelectMany(l => l).ToList();
+            var overallMomentum = MomentumCalculator.CalculateOverall(habits, allLogsList, today, windowDays: 30, _schedule);
+            var focusRecords = Focus is null ? null : await Focus.GetAllAsync();
+            var topCoachTip = SmartLocalCoach.Analyze(habits, allLogsList, today, focusRecords, schedule: _schedule).FirstOrDefault();
+
+            var goalService = ResolveGoalService();
+            var goalId = goalService is null ? null : await goalService.GetGoalHabitIdAsync(today);
             var profile = _profile is null ? null : await _profile.GetAsync();
             var week = BuildWeek(habits, logsByHabit, today, selected);
             var streak = ComputeOverallStreak(logsByHabit, today);
@@ -285,9 +494,10 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             {
                 Today = today;
                 SelectedDay = selected;
+                GoalOfDayHabitId = goalId;
                 OnPropertyChanged(nameof(SelectedDay));
                 OnPropertyChanged(nameof(IsViewingPast));
-                Apply(habits, logsByHabit, today, selected);
+                Apply(habits, logsByHabit, today, selected, goalId);
 
                 Week.Clear();
                 foreach (var bubble in week)
@@ -295,7 +505,22 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                     Week.Add(bubble);
                 }
 
+                TodayTodos.Clear();
+                foreach (var todo in todos)
+                {
+                    TodayTodos.Add(todo);
+                }
+
                 OverallStreak = streak;
+                CoinsBalance = coins;
+                OverallMomentumResult = overallMomentum;
+                OverallMomentum = overallMomentum.CurrentScore;
+                TopCoachTip = topCoachTip;
+
+                if (SelectedHabit is not null)
+                {
+                    SelectedHabit = _items.TryGetValue(SelectedHabit.Id, out var refreshed) ? refreshed : null;
+                }
 
                 if (profile is not null)
                 {
@@ -309,7 +534,7 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _logger.Error("Tải trang Hôm nay thất bại", ex);
-            ErrorMessage = ex.Message;
+            ErrorMessage = "error.generic";
         }
         finally
         {
@@ -318,11 +543,15 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         }
     }
 
+    private GoalOfTheDayService? ResolveGoalService() =>
+        GoalOfDay ?? (Settings is not null ? new GoalOfTheDayService(Settings) : null);
+
     private void Apply(
         IReadOnlyList<Habit> habits,
-        Dictionary<Guid, IReadOnlyList<DayLog>> logsByHabit,
+        IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>> logsByHabit,
         DateOnly today,
-        DateOnly selected)
+        DateOnly selected,
+        Guid? goalId)
     {
         var scheduled = new List<HabitTodayItem>();
         var unscheduled = new List<HabitTodayItem>();
@@ -343,8 +572,10 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                 item.Replace(habit);
             }
 
-            FillItem(item, habit, logsByHabit[habit.Id], today, selected);
+            var habitLogs = logsByHabit.TryGetValue(habit.Id, out var list) ? list : [];
+            FillItem(item, habit, habitLogs, today, selected);
             item.IsReadOnly = _readOnly.Contains(habit.Id);
+            item.IsGoalOfDay = selected == today && GoalOfTheDayRules.IsGoal(goalId, habit.Id);
             (_schedule.IsScheduled(habit, selected) ? scheduled : unscheduled).Add(item);
         }
 
@@ -353,31 +584,8 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             _items.Remove(gone);
         }
 
-        // Chỉ dựng lại cấu trúc nhóm khi tập thẻ/thứ tự đổi; còn lại thẻ tự cập nhật qua PropertyChanged.
-        var groups = new List<TodayGroup>();
-        foreach (var time in new[] { TimeOfDay.Morning, TimeOfDay.Afternoon, TimeOfDay.Evening, TimeOfDay.Anytime })
-        {
-            var inGroup = scheduled.Where(i => i.Habit.TimeOfDay == time).ToList();
-            if (inGroup.Count > 0)
-            {
-                groups.Add(new TodayGroup(time, inGroup));
-            }
-        }
-
-        var structure = string.Join(
-            ";",
-            groups.Select(g => $"{g.TimeOfDay}:{string.Join(",", g.Items.Select(i => i.Id))}"))
-            + "|" + string.Join(",", unscheduled.Select(i => i.Id));
-
-        if (structure != _structure)
-        {
-            _structure = structure;
-            Groups.Clear();
-            foreach (var group in groups)
-            {
-                Groups.Add(group);
-            }
-        }
+        _lastScheduled = scheduled;
+        _lastUnscheduled = unscheduled;
 
         // Thói quen "cần bỏ" luôn hiển thị (để ghi nhận lần lỡ) nhưng không tính vào tiến độ ngày.
         var trackable = scheduled.Where(i => i.Kind != HabitKind.Quit).ToList();
@@ -394,23 +602,98 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             NotToday.Add(item);
         }
 
+        AtRiskItems.Clear();
+        foreach (var item in scheduled.Where(i => i.IsAtRiskForSecondMiss || i.CanGentleRepair))
+        {
+            AtRiskItems.Add(item);
+        }
+
+        HasAtRiskHabits = AtRiskItems.Count > 0;
+
+        ScheduledCount = scheduled.Count;
+        PendingCount = scheduled.Count(i => !i.IsDone && !i.IsSkipped);
+        DoneFilterCount = scheduled.Count(i => i.IsDone);
         TotalCount = trackable.Count;
         DoneCount = Completed.Count;
         IsEmpty = habits.Count == 0;
+
+        RebuildGroups();
+    }
+
+    private void RebuildGroups()
+    {
+        var filtered = Filter switch
+        {
+            TodayFilter.Pending => _lastScheduled.Where(i => !i.IsDone && !i.IsSkipped).ToList(),
+            TodayFilter.Done => _lastScheduled.Where(i => i.IsDone).ToList(),
+            _ => _lastScheduled
+        };
+
+        var groups = new List<TodayGroup>();
+        foreach (var time in new[] { TimeOfDay.Morning, TimeOfDay.Afternoon, TimeOfDay.Evening, TimeOfDay.Anytime })
+        {
+            var inGroup = filtered.Where(i => i.Habit.TimeOfDay == time).ToList();
+            if (inGroup.Count == 0)
+            {
+                continue;
+            }
+
+            if (inGroup.Any(i => i.IsGoalOfDay) || SortUncheckedFirst)
+            {
+                inGroup = inGroup
+                    .OrderByDescending(i => i.IsGoalOfDay)
+                    .ThenBy(i => SortUncheckedFirst && (i.IsDone || i.IsSkipped) ? 1 : 0)
+                    .ToList();
+            }
+
+            groups.Add(new TodayGroup(time, inGroup));
+        }
+
+        var structure = string.Join(
+            ";",
+            groups.Select(g => $"{g.TimeOfDay}:{string.Join(",", g.Items.Select(i => i.Id))}"))
+            + "|" + string.Join(",", _lastUnscheduled.Select(i => i.Id));
+
+        if (structure != _structure)
+        {
+            _structure = structure;
+            Groups.Clear();
+            foreach (var group in groups)
+            {
+                Groups.Add(group);
+            }
+        }
+
+        HasVisibleItems = groups.Count > 0;
     }
 
     private void FillItem(HabitTodayItem item, Habit habit, IReadOnlyList<DayLog> logs, DateOnly today, DateOnly selected)
     {
         var selectedLog = logs.FirstOrDefault(l => l.Day == selected);
 
-        // Streak luôn tính theo hôm nay thật; chỉ giá trị/trạng thái theo ngày đang xem.
+        // Streak & Momentum luôn tính theo hôm nay thật; chỉ giá trị/trạng thái theo ngày đang xem.
         var streak = _streaks.Calculate(habit, logs, today);
+        var momentum = MomentumCalculator.Calculate(habit, logs, today, windowDays: 30, _schedule);
+        var phase = HabitPhaseEngine.EvaluatePhase(habit, logs, today);
 
+        item.PhaseEvaluation = phase;
+        item.PhaseLabel = phase.CurrentPhase?.Label;
         item.Value = selectedLog?.Value ?? 0;
+        item.NegativeValue = selectedLog?.NegativeValue ?? 0;
         item.Status = selectedLog?.Status ?? DayStatus.None;
+        item.TodayNote = selectedLog?.Note;
+        item.CompletedSubstepIds = selectedLog?.CompletedSubstepIds ?? [];
+        item.SubstepProgress = habit.Substeps.Count > 0
+            ? HabitSubstepRules.EvaluateProgress(habit.Substeps, selectedLog?.CompletedSubstepIds)
+            : null;
         item.Streak = streak.Current;
         item.StreakUnit = streak.Unit;
         item.AtRisk = streak.AtRiskToday && selected == today;
+        item.IsAtRiskForSecondMiss = selected == today && GentleStreakRules.IsAtRiskForSecondMiss(habit, logs, today, _schedule);
+        item.CanGentleRepair = selected == today && GentleStreakRules.FindRepairableMissedDay(habit, logs, today, _schedule) is not null;
+        item.MomentumScore = momentum.CurrentScore;
+        item.MomentumTrend = momentum.Trend;
+        item.MomentumCurve = momentum.Curve;
 
         var byDay = logs.ToDictionary(l => l.Day, l => l.Status);
         item.LastSevenDays = Enumerable.Range(-6, 7)
@@ -420,7 +703,7 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
 
     private List<DayBubble> BuildWeek(
         IReadOnlyList<Habit> habits,
-        Dictionary<Guid, IReadOnlyList<DayLog>> logsByHabit,
+        IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>> logsByHabit,
         DateOnly today,
         DateOnly selected)
     {
@@ -441,7 +724,7 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                 foreach (var habit in habits.Where(h => h.Kind != HabitKind.Quit && _schedule.IsScheduled(h, day)))
                 {
                     total++;
-                    if (logsByHabit[habit.Id].Any(l => l.Day == day && l.Status == DayStatus.Done))
+                    if (logsByHabit.TryGetValue(habit.Id, out var list) && list.Any(l => l.Day == day && l.Status == DayStatus.Done))
                     {
                         done++;
                     }
@@ -457,7 +740,7 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Chuỗi tổng (công thức dùng chung với widget, xem <see cref="HabitGrid.Core.Domain.Streaks.OverallStreak"/>).</summary>
-    private static int ComputeOverallStreak(Dictionary<Guid, IReadOnlyList<DayLog>> logsByHabit, DateOnly today) =>
+    private static int ComputeOverallStreak(IReadOnlyDictionary<Guid, IReadOnlyList<DayLog>> logsByHabit, DateOnly today) =>
         HabitGrid.Core.Domain.Streaks.OverallStreak.Compute(logsByHabit.Values.SelectMany(l => l), today);
 
     // ------------------------------------------------------------------ check-in
@@ -468,6 +751,12 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
     {
         if (item is null)
         {
+            return;
+        }
+
+        if (Orchestrator is not null)
+        {
+            await RunOrchestratedAsync(item, day => Orchestrator.ToggleAsync(item.Id, day));
             return;
         }
 
@@ -490,6 +779,304 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Ghi nhận chiều tiêu cực (−1) cho thói quen Dual (hoạt động ngay cả khi Value == 0).</summary>
+    public async Task RecordDualNegativeAsync(HabitTodayItem? item, int delta = 1)
+    {
+        if (item is null || item.Kind != HabitKind.Dual)
+        {
+            return;
+        }
+
+        if (Orchestrator is not null)
+        {
+            await RunOrchestratedAsync(item, day => Orchestrator.RecordDualNegativeAsync(item.Id, delta, day));
+            return;
+        }
+
+        if (item.IsReadOnly)
+        {
+            ErrorMessage = "plan.readonly";
+            return;
+        }
+
+        var day = SelectedDay == default ? Today : SelectedDay;
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            await _logs.UpdateAsync(item.Id, day, (habit, previous) =>
+            {
+                var nextNeg = Math.Clamp((previous?.NegativeValue ?? 0) + delta, 0, MaxLogValue);
+                var val = previous?.Value ?? 0;
+                var normalized = DayLogRules.Normalize(habit, new DayLog
+                {
+                    HabitId = item.Id,
+                    Day = day,
+                    Value = val,
+                    NegativeValue = nextNeg,
+                    CompletedSubstepIds = previous?.CompletedSubstepIds,
+                    Note = previous?.Note,
+                    Mood = previous?.Mood,
+                    CheckedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                });
+                return normalized.Value == 0 && normalized.NegativeValue == 0 && normalized.Note is null && normalized.Mood is null
+                    ? null
+                    : normalized;
+            });
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+
+        await LoadAsync();
+    }
+
+    /// <summary>Bật/tắt một bước con (Substep) của thói quen; tick đủ sẽ tự động hoàn thành thói quen cha.</summary>
+    public async Task ToggleSubstepAsync(HabitTodayItem? item, Guid substepId)
+    {
+        if (item is null || !item.HasSubsteps)
+        {
+            return;
+        }
+
+        if (Orchestrator is not null)
+        {
+            await RunOrchestratedAsync(item, day => Orchestrator.ToggleSubstepAsync(item.Id, substepId, day));
+            return;
+        }
+
+        if (item.IsReadOnly)
+        {
+            ErrorMessage = "plan.readonly";
+            return;
+        }
+
+        var day = SelectedDay == default ? Today : SelectedDay;
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            await _logs.UpdateAsync(item.Id, day, (habit, previous) =>
+            {
+                var nextIds = HabitSubstepRules.ToggleSubstep(habit.Substeps, previous?.CompletedSubstepIds, substepId);
+                var progress = HabitSubstepRules.EvaluateProgress(habit.Substeps, nextIds);
+                var target = habit.EffectiveTarget;
+                var nextValue = habit.Kind == HabitKind.Boolean
+                    ? (progress.IsAllCompleted ? 1 : 0)
+                    : progress.IsAllCompleted
+                        ? target
+                        : progress.CompletedCount == 0
+                            ? 0
+                            : Math.Clamp((int)Math.Round(target * progress.Ratio), 1, Math.Max(1, target - 1));
+
+                var normalized = DayLogRules.Normalize(habit, new DayLog
+                {
+                    HabitId = item.Id,
+                    Day = day,
+                    Value = nextValue,
+                    NegativeValue = previous?.NegativeValue ?? 0,
+                    CompletedSubstepIds = nextIds,
+                    Note = previous?.Note,
+                    Mood = previous?.Mood,
+                    CheckedAt = nextValue > 0 ? DateTime.UtcNow : previous?.CheckedAt,
+                    UpdatedAt = DateTime.UtcNow
+                });
+                return normalized.Value == 0 && normalized.NegativeValue == 0 && nextIds.Count == 0 && normalized.Note is null && normalized.Mood is null
+                    ? null
+                    : normalized;
+            });
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+
+        await LoadAsync();
+    }
+
+    /// <summary>Xóa trạng thái kết quả sửa chuỗi gần nhất (khi người dùng đóng banner).</summary>
+    public void ClearRepairStatus()
+    {
+        RepairFailed = false;
+        RepairStatusMessage = null;
+        LastRepairedDay = null;
+        LastRepairHabitId = null;
+    }
+
+    /// <summary>Sửa chuỗi thân thiện (Gentle Repair) cho ngày vừa lỡ trong 48h, trả về kết quả chi tiết.</summary>
+    public async Task<(bool Succeeded, DateOnly? RepairedDay, string? ErrorMessage)> TryRepairStreakAsync(
+        HabitTodayItem? item,
+        CancellationToken ct = default)
+    {
+        RepairFailed = false;
+        RepairStatusMessage = null;
+
+        if (item is null)
+        {
+            RepairFailed = true;
+            RepairStatusMessage = "repair.banner.error";
+            return (false, null, "repair.banner.error");
+        }
+
+        if (item.IsReadOnly)
+        {
+            ErrorMessage = "plan.readonly";
+            RepairFailed = true;
+            RepairStatusMessage = "plan.readonly";
+            return (false, null, "plan.readonly");
+        }
+
+        var today = Today == default ? _dayProvider.GetToday() : Today;
+        var repairService = GentleRepair ?? new GentleRepairService(_habits, _logs, Settings, LogCache);
+
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            var repaired = await repairService.RepairLatestAsync(item.Id, today, ct);
+            if (repaired is not null)
+            {
+                LastRepairedDay = repaired;
+                LastRepairHabitId = item.Id;
+                RepairFailed = false;
+                RepairStatusMessage = "repair.banner.success";
+                await LoadAsync();
+                return (true, repaired, null);
+            }
+
+            LastRepairedDay = null;
+            LastRepairHabitId = item.Id;
+            RepairFailed = true;
+            RepairStatusMessage = "repair.banner.error";
+            return (false, null, "repair.banner.error");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Sửa chuỗi thất bại cho {item.Name}", ex);
+            ErrorMessage = "error.generic";
+            LastRepairedDay = null;
+            LastRepairHabitId = item.Id;
+            RepairFailed = true;
+            RepairStatusMessage = "repair.banner.error";
+            return (false, null, "repair.banner.error");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+    }
+
+    /// <summary>Sửa chuỗi thân thiện (Gentle Repair) cho ngày vừa lỡ trong 48h.</summary>
+    public async Task<DateOnly?> RepairStreakAsync(HabitTodayItem? item, CancellationToken ct = default)
+    {
+        var result = await TryRepairStreakAsync(item, ct);
+        return result.RepairedDay;
+    }
+
+    /// <summary>Thêm nhanh một Quick To-Do cho ngày đang xem.</summary>
+    public async Task<QuickTodo?> AddQuickTodoAsync(string title, CancellationToken ct = default)
+    {
+        if (QuickTodos is null || string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        var day = SelectedDay == default ? _dayProvider.GetToday() : SelectedDay;
+        var created = await QuickTodos.AddAsync(title, day, ct);
+        if (created is not null)
+        {
+            await LoadAsync();
+        }
+
+        return created;
+    }
+
+    /// <summary>Đánh dấu xong / chưa xong cho một Quick To-Do (tự động cộng/thu hồi xu).</summary>
+    public async Task ToggleQuickTodoAsync(QuickTodo? todo, CancellationToken ct = default)
+    {
+        if (QuickTodos is null || todo is null)
+        {
+            return;
+        }
+
+        await QuickTodos.ToggleAsync(todo, ct);
+        await LoadAsync();
+    }
+
+    /// <summary>Xóa một Quick To-Do.</summary>
+    public async Task DeleteQuickTodoAsync(QuickTodo? todo, CancellationToken ct = default)
+    {
+        if (QuickTodos is null || todo is null)
+        {
+            return;
+        }
+
+        await QuickTodos.DeleteAsync(todo.Id, ct);
+        await LoadAsync();
+    }
+
+    /// <summary>Chuyển đổi chế độ hiển thị trang Hôm nay (Compact / Tile / Matrix) và lưu cài đặt.</summary>
+    public async Task SetViewModeAsync(TodayViewMode mode, CancellationToken ct = default)
+    {
+        ViewMode = mode;
+        if (Settings is not null)
+        {
+            await Settings.SetAsync(SettingKeys.TodayViewMode, mode.ToString(), ct);
+        }
+    }
+
+    private async Task RunOrchestratedAsync(HabitTodayItem item, Func<DateOnly, Task<CheckInOutcome>> action)
+    {
+        if (item.IsReadOnly)
+        {
+            ErrorMessage = "plan.readonly";
+            return;
+        }
+
+        if (!_pendingHabits.TryAdd(item.Id, 0))
+        {
+            return;
+        }
+
+        var day = SelectedDay == default ? Today : SelectedDay;
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            var outcome = await action(day);
+            if (!outcome.Succeeded)
+            {
+                ErrorMessage = outcome.ErrorCode ?? "error.generic";
+                return;
+            }
+
+            var kind = outcome.NewLog?.Status == DayStatus.Done && outcome.PreviousLog?.Status != DayStatus.Done
+                ? UndoKind.Checked
+                : (outcome.NewLog?.Value ?? 0) == 0 && (outcome.PreviousLog?.Value ?? 0) > 0
+                    ? UndoKind.Unchecked
+                    : UndoKind.Adjusted;
+            LastAction = new UndoEntry(item.Id, item.Name, day, outcome.PreviousLog, kind);
+            CoinsBalance = outcome.CoinsBalance;
+
+            if (!IsViewingPast && outcome.StackSuggestion is not null)
+            {
+                ActiveStackSuggestion = outcome.StackSuggestion;
+                ActiveStackChain = outcome.StackChain ?? [];
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Check-in thất bại cho {item.Name}", ex);
+            ErrorMessage = "error.generic";
+            return;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+            _pendingHabits.TryRemove(item.Id, out _);
+        }
+
+        await LoadAsync();
+    }
+
     public async Task<IReadOnlyList<HabitStackRule>> GetStackRulesAsync(CancellationToken ct = default)
     {
         if (Settings is null)
@@ -501,22 +1088,324 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         return HabitStackRules.ParseRules(raw);
     }
 
-    public async Task SaveStackRuleAsync(Guid triggerHabitId, Guid nextHabitId, CancellationToken ct = default)
+    public async Task<bool> SaveStackRuleAsync(Guid triggerHabitId, Guid nextHabitId, CancellationToken ct = default)
     {
         if (Settings is null || triggerHabitId == Guid.Empty || nextHabitId == Guid.Empty || triggerHabitId == nextHabitId)
+        {
+            return false;
+        }
+
+        var current = (await GetStackRulesAsync(ct)).ToList();
+        if (current.Any(r => r.TriggerHabitId == triggerHabitId && r.NextHabitId == nextHabitId))
+        {
+            return true;
+        }
+
+        if (current.Count >= MaxStackRules)
+        {
+            ErrorMessage = "stack.limit";
+            return false;
+        }
+
+        current.Add(new HabitStackRule(Guid.NewGuid(), triggerHabitId, nextHabitId));
+        await Settings.SetAsync(SettingKeys.HabitStacks, HabitStackRules.SerializeRules(current), ct);
+        return true;
+    }
+
+    public void DismissStackSuggestion() => ActiveStackSuggestion = null;
+
+    /// <summary>Ghim hoặc bỏ ghim Mục tiêu trọng tâm hôm nay.</summary>
+    public async Task ToggleGoalOfDayAsync(HabitTodayItem? item, CancellationToken ct = default)
+    {
+        if (item is null || item.IsReadOnly)
         {
             return;
         }
 
-        var current = (await GetStackRulesAsync(ct)).ToList();
-        if (!current.Any(r => r.TriggerHabitId == triggerHabitId && r.NextHabitId == nextHabitId))
+        var service = ResolveGoalService();
+        if (service is null)
         {
-            current.Add(new HabitStackRule(Guid.NewGuid(), triggerHabitId, nextHabitId));
-            await Settings.SetAsync(SettingKeys.HabitStacks, HabitStackRules.SerializeRules(current), ct);
+            return;
+        }
+
+        var today = Today == default ? _dayProvider.GetToday() : Today;
+        var next = GoalOfTheDayRules.IsGoal(GoalOfDayHabitId, item.Id) ? (Guid?)null : item.Id;
+
+        try
+        {
+            await service.SetGoalAsync(next, today, ct);
+            GoalOfDayHabitId = next;
+            foreach (var entry in _items.Values)
+            {
+                entry.IsGoalOfDay = SelectedDay == today && GoalOfTheDayRules.IsGoal(next, entry.Id);
+            }
+
+            RebuildGroups();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Cập nhật mục tiêu trong ngày thất bại", ex);
+            ErrorMessage = "error.generic";
         }
     }
 
-    public void DismissStackSuggestion() => ActiveStackSuggestion = null;
+    /// <summary>Tạo nhanh một thói quen từ danh sách Gợi ý (Stage 2).</summary>
+    public async Task<bool> AddSuggestedHabitAsync(
+        SuggestedHabitTemplate template,
+        string localizedName,
+        string? localizedUnit,
+        CancellationToken ct = default)
+    {
+        if (Creation is null || string.IsNullOrWhiteSpace(localizedName))
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            var draft = new HabitDraft(
+                localizedName.Trim(),
+                HabitIcon.Emoji(template.Emoji),
+                template.Kind,
+                template.Target,
+                localizedUnit,
+                template.TimeOfDay,
+                new HabitFrequency.Daily());
+
+            var result = await Creation.CreateAsync(draft, ct);
+            if (!result.Succeeded)
+            {
+                ErrorMessage = result.Errors.FirstOrDefault()?.Code ?? "error.generic";
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Thêm gợi ý {localizedName} thất bại", ex);
+            ErrorMessage = "error.generic";
+            return false;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+
+        await LoadAsync();
+        return true;
+    }
+
+    /// <summary>Nạp dữ liệu heatmap 12–16 tuần (batch query, không N+1) và danh sách habit đang hoạt động.</summary>
+    public async Task<(TodayHeatmapGrid Grid, IReadOnlyList<Habit> ActiveHabits)> LoadHeatmapAsync(
+        int weeks = 16,
+        Guid? filterHabitId = null,
+        CancellationToken ct = default)
+    {
+        var active = await _habits.GetAllActiveAsync(ct);
+        var ids = active.Select(h => h.Id).ToArray();
+        var logs = ids.Length > 0
+            ? await _logs.GetAllForHabitsAsync(ids, ct)
+            : new Dictionary<Guid, IReadOnlyList<DayLog>>();
+        var today = _dayProvider.GetToday();
+        var grid = TodayHeatmapBuilder.Build(active, logs, _schedule, today, weeks, filterHabitId);
+        return (grid, active);
+    }
+
+    /// <summary>Tạo nhanh một thói quen Có/Không từ thanh Quick-Add trên trang Hôm nay.</summary>
+    public async Task<bool> QuickAddHabitAsync(string? rawName, CancellationToken ct = default)
+    {
+        var trimmed = rawName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            ErrorMessage = "name.empty";
+            return false;
+        }
+
+        if (Creation is null)
+        {
+            ErrorMessage = "error.generic";
+            return false;
+        }
+
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            var draft = new HabitDraft(
+                trimmed,
+                HabitIcon.Emoji("✨"),
+                HabitKind.Boolean,
+                1,
+                null,
+                TimeOfDay.Anytime,
+                new HabitFrequency.Daily());
+
+            var result = await Creation.CreateAsync(draft, ct);
+            if (!result.Succeeded)
+            {
+                ErrorMessage = result.Errors.FirstOrDefault()?.Code ?? "error.generic";
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Thêm nhanh thói quen thất bại", ex);
+            ErrorMessage = "error.generic";
+            return false;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+
+        await LoadAsync();
+        return true;
+    }
+
+    /// <summary>Đọc nhật ký của một thói quen trong ngày đang xem (cho DayEditorFlyout).</summary>
+    public Task<DayLog?> GetDayLogAsync(Guid habitId, DateOnly day, CancellationToken ct = default) =>
+        _logs.GetAsync(habitId, day, ct);
+
+    /// <summary>Lưu chi tiết ngày (giá trị, bỏ qua, ghi chú, tâm trạng) từ DayEditorFlyout ngay trên trang Hôm nay.</summary>
+    public async Task<bool> SaveDayDetailsAsync(
+        HabitTodayItem item,
+        int value,
+        bool skipped,
+        string? note,
+        int? mood,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        if (item.IsReadOnly)
+        {
+            ErrorMessage = "plan.readonly";
+            return false;
+        }
+
+        var day = SelectedDay == default ? Today : SelectedDay;
+        if (!_pendingHabits.TryAdd(item.Id, 0))
+        {
+            return false;
+        }
+
+        var clamped = Math.Clamp(value, 0, MaxLogValue);
+        var cleanNote = string.IsNullOrWhiteSpace(note)
+            ? null
+            : note.Trim().Length > DayLog.MaxNoteLength
+                ? note.Trim()[..DayLog.MaxNoteLength]
+                : note.Trim();
+        var cleanMood = mood is >= 1 and <= 5 ? mood : null;
+
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            var allLogs = skipped ? await _logs.GetAllForHabitAsync(item.Id, ct) : null;
+            var limitBlocked = false;
+            UndoEntry? undo = null;
+
+            await _logs.UpdateAsync(item.Id, day, (habit, previous) =>
+            {
+                if (skipped && previous?.Status != DayStatus.Skipped && allLogs is not null && !DayLogRules.CanSkip(allLogs, day))
+                {
+                    limitBlocked = true;
+                    return previous;
+                }
+
+                DayLog log;
+                if (skipped)
+                {
+                    log = new DayLog
+                    {
+                        HabitId = item.Id,
+                        Day = day,
+                        Value = 0,
+                        Status = DayStatus.Skipped,
+                        Note = cleanNote,
+                        Mood = cleanMood
+                    };
+                }
+                else
+                {
+                    log = DayLogRules.Normalize(habit, new DayLog
+                    {
+                        HabitId = item.Id,
+                        Day = day,
+                        Value = clamped,
+                        Status = DayStatus.None,
+                        Note = cleanNote,
+                        Mood = cleanMood,
+                        CheckedAt = clamped > 0 ? DateTime.UtcNow : null
+                    });
+                }
+
+                var isBlank = log.Value == 0 && log.Note is null && log.Mood is null &&
+                              log.Status is DayStatus.None or DayStatus.Done;
+                var kind = skipped ? UndoKind.Skipped : UndoKind.Adjusted;
+                undo = new UndoEntry(item.Id, item.Name, day, previous, kind);
+                return isBlank ? null : log;
+            }, ct);
+
+            if (limitBlocked)
+            {
+                ErrorMessage = "skip.limit";
+                return false;
+            }
+
+            if (undo is not null)
+            {
+                LastAction = undo;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Lưu chi tiết ngày thất bại cho {item.Name}", ex);
+            ErrorMessage = "error.generic";
+            return false;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+            _pendingHabits.TryRemove(item.Id, out _);
+        }
+
+        await LoadAsync();
+        return true;
+    }
+
+    /// <summary>Lưu trữ thói quen sau khi người dùng đã xác nhận.</summary>
+    public async Task ArchiveHabitAsync(HabitTodayItem? item, CancellationToken ct = default)
+    {
+        if (item is null)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            await _habits.ArchiveAsync(item.Id, ct);
+            if (GoalOfTheDayRules.IsGoal(GoalOfDayHabitId, item.Id))
+            {
+                var today = Today == default ? _dayProvider.GetToday() : Today;
+                if (ResolveGoalService() is { } service)
+                {
+                    await service.SetGoalAsync(null, today, ct);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Lưu trữ thói quen thất bại cho {item.Name}", ex);
+            ErrorMessage = "error.generic";
+            return;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _writes);
+        }
+
+        await LoadAsync();
+    }
 
     private async Task EvaluateHabitStackAsync(Guid completedHabitId)
     {
@@ -545,9 +1434,9 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             protectFrozen: true);
     }
 
-    /// <summary>Đặt giá trị cụ thể cho ngày đang xem.</summary>
+    /// <summary>Đặt giá trị cụ thể cho ngày đang xem (giới hạn 0..100000).</summary>
     public Task SetValueAsync(HabitTodayItem item, int newValue) =>
-        ChangeValueAsync(item, (_, _) => newValue, protectFrozen: false);
+        ChangeValueAsync(item, (_, _) => Math.Clamp(newValue, 0, MaxLogValue), protectFrozen: false);
 
     private async Task ChangeValueAsync(HabitTodayItem item, Func<Habit, DayLog?, int?> getValue, bool protectFrozen)
     {
@@ -556,6 +1445,11 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         if (item.IsReadOnly)
         {
             ErrorMessage = "plan.readonly";
+            return;
+        }
+
+        if (!_pendingHabits.TryAdd(item.Id, 0))
+        {
             return;
         }
 
@@ -572,17 +1466,18 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                     return previous;
                 }
 
-                if (getValue(habit, previous) is not int newValue)
+                if (getValue(habit, previous) is not int rawValue)
                 {
                     return previous;
                 }
 
+                var newValue = Math.Clamp(rawValue, 0, MaxLogValue);
                 var keepManualStatus = previous is { Status: DayStatus.Skipped or DayStatus.Frozen } && newValue <= 0;
                 var log = DayLogRules.Normalize(habit, new DayLog
                 {
                     HabitId = item.Id,
                     Day = day,
-                    Value = Math.Max(0, newValue),
+                    Value = newValue,
                     Note = previous?.Note,
                     Mood = previous?.Mood,
                     Status = keepManualStatus ? previous!.Status : DayStatus.None,
@@ -593,7 +1488,12 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                               log.Status is DayStatus.None or DayStatus.Done;
                 if (!isBlank || previous is not null)
                 {
-                    undo = new UndoEntry(item.Id, item.Name, day, previous);
+                    var kind = log.Status == DayStatus.Done && previous?.Status != DayStatus.Done
+                        ? UndoKind.Checked
+                        : newValue == 0 && (previous?.Value ?? 0) > 0
+                            ? UndoKind.Unchecked
+                            : UndoKind.Adjusted;
+                    undo = new UndoEntry(item.Id, item.Name, day, previous, kind);
                 }
 
                 return isBlank ? null : log;
@@ -607,18 +1507,19 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _logger.Error($"Check-in thất bại cho {item.Name}", ex);
-            ErrorMessage = ex.Message;
+            ErrorMessage = "error.generic";
             return;
         }
         finally
         {
             Interlocked.Decrement(ref _writes);
+            _pendingHabits.TryRemove(item.Id, out _);
         }
 
         await LoadAsync();
     }
 
-    /// <summary>Bỏ qua (hoặc bỏ đánh dấu bỏ qua) ngày đang xem. Tối đa 2 lần/7 ngày cho mỗi thói quen.</summary>
+    /// <summary>Bỏ qua (hoặc bỏ đánh dấu bỏ qua) ngày đang xem một cách atomic. Tối đa 2 lần/7 ngày cho mỗi thói quen.</summary>
     [RelayCommand]
     public async Task SkipAsync(HabitTodayItem? item)
     {
@@ -633,28 +1534,41 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!_pendingHabits.TryAdd(item.Id, 0))
+        {
+            return;
+        }
+
         var day = SelectedDay == default ? Today : SelectedDay;
         Interlocked.Increment(ref _writes);
 
         try
         {
-            var previous = await _logs.GetAsync(item.Id, day);
+            var all = await _logs.GetAllForHabitAsync(item.Id);
+            var limitBlocked = false;
+            UndoEntry? undo = null;
 
-            if (previous is { Status: DayStatus.Skipped })
+            await _logs.UpdateAsync(item.Id, day, (_, previous) =>
             {
-                await _logs.DeleteAsync(item.Id, day);
-            }
-            else
-            {
-                var all = await _logs.GetAllForHabitAsync(item.Id);
+                if (previous is { Status: DayStatus.Skipped })
+                {
+                    undo = new UndoEntry(item.Id, item.Name, day, previous, UndoKind.Unskipped);
+                    if (previous.Note is null && previous.Mood is null)
+                    {
+                        return null;
+                    }
+
+                    return previous with { Value = 0, Status = DayStatus.None, CheckedAt = null };
+                }
 
                 if (!DayLogRules.CanSkip(all, day))
                 {
-                    ErrorMessage = "skip.limit";
-                    return;
+                    limitBlocked = true;
+                    return previous;
                 }
 
-                await _logs.UpsertAsync(new DayLog
+                undo = new UndoEntry(item.Id, item.Name, day, previous, UndoKind.Skipped);
+                return new DayLog
                 {
                     HabitId = item.Id,
                     Day = day,
@@ -662,32 +1576,53 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
                     Status = DayStatus.Skipped,
                     Note = previous?.Note,
                     Mood = previous?.Mood
-                });
+                };
+            });
+
+            if (limitBlocked)
+            {
+                ErrorMessage = "skip.limit";
+                return;
             }
 
-            LastAction = new UndoEntry(item.Id, item.Name, day, previous);
+            if (undo is not null)
+            {
+                LastAction = undo;
+            }
         }
         catch (Exception ex)
         {
             _logger.Error($"Bỏ qua thất bại cho {item.Name}", ex);
-            ErrorMessage = ex.Message;
+            ErrorMessage = "error.generic";
             return;
         }
         finally
         {
             Interlocked.Decrement(ref _writes);
+            _pendingHabits.TryRemove(item.Id, out _);
         }
 
         await LoadAsync();
     }
 
-    /// <summary>Hoàn tác thao tác gần nhất.</summary>
+    /// <summary>Hoàn tác thao tác gần nhất (tôn trọng ReadOnlyHabits).</summary>
     [RelayCommand]
     public async Task UndoAsync()
     {
         var action = LastAction;
         if (action is null)
         {
+            return;
+        }
+
+        if (Settings is not null)
+        {
+            _readOnly = await ReadOnlyHabits.LoadAsync(Settings);
+        }
+
+        if (_readOnly.Contains(action.HabitId))
+        {
+            ErrorMessage = "plan.readonly";
             return;
         }
 
@@ -709,7 +1644,7 @@ public sealed partial class TodayViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _logger.Error("Hoàn tác thất bại", ex);
-            ErrorMessage = ex.Message;
+            ErrorMessage = "error.generic";
             return;
         }
         finally

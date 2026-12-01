@@ -40,12 +40,12 @@ public sealed partial class HabitDetailPage
 
         // v3: khối hẹp 1 cột, nên tiêu đề ở trên, các nút tự xuống dòng bên dưới.
         var header = new StackPanel { Spacing = 10 };
-        header.Children.Add(new TextBlock { Text = Ui.T("moments.title").ToUpperInvariant(), Style = (Style)Application.Current.Resources["SectionHeader"], Margin = new Thickness(0) });
+        header.Children.Add(new TextBlock { Text = Ui.T("moments.title").ToUpperInvariant(), Style = (Style)Application.Current.Resources["SectionHeaderStyle"], Margin = new Thickness(0) });
 
         var buttons = new HabitGrid.WinUI.Controls.WrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8 };
-        var capture = Action("📷 " + Ui.T("moments.capture"), Ui.T("moments.capture"), async () => await AddFromAsync(MomentCapture.CaptureAsync));
-        var pick = Action("🖼 " + Ui.T("moments.pick"), Ui.T("moments.pick"), async () => await AddFromAsync(MomentCapture.PickAsync));
-        var share = Action("🎞 " + Ui.T("moments.share"), Ui.T("moments.share"), async () => await ShareCardDialog.ShowAsync(XamlRoot, habit.Id));
+        var capture = Action("\uE722", Ui.T("moments.capture"), async () => await AddFromAsync(MomentCapture.CaptureAsync));
+        var pick = Action("\uEB9F", Ui.T("moments.pick"), async () => await AddFromAsync(MomentCapture.PickAsync));
+        var share = Action("\uE72D", Ui.T("moments.share"), async () => await ShareCardDialog.ShowAsync(XamlRoot, habit.Id));
         buttons.Children.Add(capture);
         buttons.Children.Add(pick);
         buttons.Children.Add(share);
@@ -88,9 +88,9 @@ public sealed partial class HabitDetailPage
                     Padding = new Thickness(6, 6, 6, 4),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    CornerRadius = new CornerRadius(12),
-                    Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SurfaceBrush"],
-                    BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["GlassStrokeBrush"],
+                    CornerRadius = (CornerRadius)Application.Current.Resources["MacGroupRadius"],
+                    Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["Surface2Brush"],
+                    BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["BorderSubtleBrush"],
                     BorderThickness = new Thickness(1),
                     Content = polaroid
                 };
@@ -118,12 +118,22 @@ public sealed partial class HabitDetailPage
             }
         }
 
-        MomentsHost.Children.Add(new Border { Style = (Style)Application.Current.Resources["GlassCard"], Child = stack });
+        MomentsHost.Children.Add(new Border
+        {
+            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["InspectorBrush"],
+            BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["BorderSubtleBrush"],
+            BorderThickness = new Thickness(1, 0, 0, 0),
+            Padding = new Thickness(18, 12, 12, 12),
+            Child = stack
+        });
     }
 
-    private static Button Action(string text, string name, Func<Task> run)
+    private static Button Action(string glyph, string name, Func<Task> run)
     {
-        var button = new Button { Content = text, Style = (Style)Application.Current.Resources["GhostButtonStyle"] };
+        var labelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        labelRow.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        labelRow.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button { Content = labelRow, Style = (Style)Application.Current.Resources["MacSecondaryButtonStyle"] };
         AutomationProperties.SetName(button, name);
         button.Click += async (_, _) =>
         {
@@ -164,7 +174,12 @@ public sealed partial class HabitDetailPage
 
         if (result != MomentAddResult.Added)
         {
-            await new ContentDialog { XamlRoot = XamlRoot, Content = Ui.T("moments.failed." + result), CloseButtonText = Ui.T("celebrate.close") }.ShowAsync();
+            await HabitGrid.WinUI.Controls.Studio.StudioDialogs.ShowMessageAsync(
+                XamlRoot,
+                Ui.T("moments.title"),
+                Ui.T("moments.failed." + result),
+                HabitGrid.WinUI.Controls.Studio.StatusKind.Error,
+                Ui.T("celebrate.close"));
         }
 
         BuildMoments();

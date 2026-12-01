@@ -1,6 +1,6 @@
 ﻿# Điều khoản sử dụng — HabitGrid
 
-*Nhà phát triển: MTD Studio. Cập nhật lần cuối: 11/11/2026. Áp dụng cho HabitGrid 1.0 trở lên.*
+*Nhà phát triển: MTD Studio. Cập nhật lần cuối: 30/11/2026. Áp dụng cho HabitGrid 1.0 trở lên (bao gồm HabitGrid 6.0).*
 
 Khi cài đặt hoặc sử dụng HabitGrid ("ứng dụng"), bạn đồng ý với các điều khoản dưới đây. Nếu không đồng ý, vui lòng không sử dụng ứng dụng.
 
@@ -41,7 +41,7 @@ MTD Studio — developerhoangtruong@gmail.com
 
 # Terms of Use — HabitGrid (English)
 
-*Developer: MTD Studio. Last updated: 11 Nov 2026. Applies to HabitGrid 1.0 and later.*
+*Developer: MTD Studio. Last updated: 30 Nov 2026. Applies to HabitGrid 1.0 and later (including HabitGrid 6.0).*
 
 By installing or using HabitGrid (the "app") you agree to these terms. If you do not agree, please do not use the app.
 

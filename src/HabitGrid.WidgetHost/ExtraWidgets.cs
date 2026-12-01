@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using HabitGrid.Core.Domain;
 using HabitGrid.Core.Domain.Challenges;
 using HabitGrid.Core.Domain.Gamification;
+using HabitGrid.Core.Domain.Momentum;
 using HabitGrid.Core.Domain.Widgets;
 using HabitGrid.Platform.Desktop;
 using HabitGrid.Presentation.Services;
@@ -48,15 +49,9 @@ public enum ViewLevel
 /// </summary>
 public abstract class ExtraWidgetWindow : Window
 {
-    private static readonly Brush CardBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xE6, 0x1B, 0x15, 0x30)));
-    private static readonly Brush RimBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)));
-
     /// <summary>Lớp phủ nhẹ khi dùng kính mờ thật (hình nền phía sau được làm mờ và lộ ra).</summary>
-    private static readonly Color GlassTint = Color.FromArgb(0x5A, 0x1B, 0x15, 0x30);
-    private static readonly Brush GlassCardBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x1F, 0x1B, 0x15, 0x30)));
-
-    /// <summary>Kiểu Dynamic Island: thẻ gần đen, bo tròn theo chiều cao (viên thuốc) khi nhỏ gọn.</summary>
-    private static readonly Brush IslandBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xF0, 0x0E, 0x0E, 0x12)));
+    private static readonly Color GlassTint = Color.FromArgb(0x88, 0x14, 0x1E, 0x35);
+    private static readonly Brush GlassCardBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x40, 0x14, 0x1E, 0x35)));
 
     /// <summary>Bật kính mờ thật cho các widget Plus/gộp thay cho kiểu Dynamic Island (đặt trước khi tạo cửa sổ; chỉ có tác dụng trên Windows 11).</summary>
     public static bool UseGlass { get; set; }
@@ -64,13 +59,16 @@ public abstract class ExtraWidgetWindow : Window
     /// <summary>Tắt hoạt ảnh lò xo (giảm chuyển động của Windows hoặc của app): biến hình tức thì.</summary>
     public static bool Animations { get; set; } = SystemParameters.ClientAreaAnimation;
 
-    private readonly bool _glass = UseGlass && GlassInterop.IsSupported;
+    private readonly bool _glass = UseGlass && GlassInterop.IsSupported && !WidgetStyle.UseOpaqueFallback;
     private readonly DispatcherTimer _expandTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly DispatcherTimer _collapseTimer = new() { Interval = TimeSpan.FromMilliseconds(900) };
     private bool _pinnedOpen;
     private bool _dragged;
     private bool _sized;
     private Border? _card;
+    private Path? _notchFill;
+    private Path? _notchRim;
+    private Border? _notchContent;
     private readonly SpringValue _w = new();
     private readonly SpringValue _h = new();
     private readonly SpringValue _l = new();
@@ -84,8 +82,8 @@ public abstract class ExtraWidgetWindow : Window
     private Color? _peekTint;
     private SolidColorBrush? _tint;
 
-    /// <summary>Màu nền gốc của thẻ kiểu Island (gần đen).</summary>
-    protected static readonly Color IslandBase = Color.FromArgb(0xF0, 0x0E, 0x0E, 0x12);
+    /// <summary>Màu nền gốc của thẻ kiểu Island (Graphite Teal Bento 6.0; tự động đặc khi bật High Contrast / tắt Transparency).</summary>
+    protected static Color IslandBase => WidgetStyle.SurfaceTop(dark: true);
 
     protected ExtraWidgetWindow(string title)
     {
@@ -232,7 +230,7 @@ public abstract class ExtraWidgetWindow : Window
             return;
         }
 
-        var target = tint ?? IslandBase;
+        var target = WidgetStyle.ResolveSurfaceColor(tint ?? IslandBase);
 
         if (_tint.Color == target)
         {
@@ -275,6 +273,11 @@ public abstract class ExtraWidgetWindow : Window
     /// <summary>True: thẻ nở/thu quanh tâm ngang và cố định cạnh trên (viên thuốc giữa mép trên); false: giữ mép gần cạnh màn hình hơn.</summary>
     protected virtual bool CenterAnchored => false;
 
+    /// <summary>True: vẽ kiểu tai thỏ MacBook dính sát cạnh trên (hai góc trên uốn loe mượt, không vẽ viền đỉnh).</summary>
+    protected virtual bool NotchTopAttached => false;
+
+    private bool UseNotch => NotchTopAttached && !_glass;
+
     /// <summary>False: không kéo được (vị trí do chương trình tính, ví dụ giữa mép trên).</summary>
     protected virtual bool CanDrag => true;
 
@@ -287,9 +290,9 @@ public abstract class ExtraWidgetWindow : Window
     /// <summary>Kích thước dạng nhỏ gọn (dùng để xếp vị trí mặc định).</summary>
     public Size NominalSize => CompactSize;
 
-    /// <summary>Bán kính góc: kính mờ do Windows 11 quyết định (~8 px); kiểu Island nhỏ gọn là viên thuốc, mở rộng bo mềm.</summary>
+    /// <summary>Bán kính góc: kính mờ do Windows 11 quyết định (~8 px); tai thỏ bo đáy mềm, mở rộng bo mềm.</summary>
     private double CardRadius(Size size, bool expanded) =>
-        _glass ? 8 : expanded ? 26 : Math.Min(size.Height / 2, 30);
+        _glass ? 8 : expanded ? 22 : UseNotch ? Math.Min(15, size.Height * 0.44) : Math.Min(size.Height / 2, 30);
 
     /// <summary>Gọi sau khi dữ liệu đổi: dựng lại nội dung theo dạng hiện tại (đang "nhô lên" thông báo thì để yên).</summary>
     protected void Render(bool crossfade = false)
@@ -328,32 +331,59 @@ public abstract class ExtraWidgetWindow : Window
 
         if (_card is null)
         {
-            _card = new Border
-            {
-                CornerRadius = new CornerRadius(CardRadius(size, IsExpanded)),
-                Background = _glass ? GlassCardBrush : (_tint = new SolidColorBrush(IslandBase)),
-                BorderBrush = RimBrush,
-                BorderThickness = new Thickness(1)
-            };
+            _tint ??= new SolidColorBrush(IslandBase);
+            _card = new Border();
             _r.Snap(CardRadius(size, IsExpanded));
             Content = _card;
         }
 
-        var padding = IsExpanded ? new Thickness(16, 14, 16, 14) : peek ? new Thickness(14, 6, 14, 6) : new Thickness(8);
-        _card.Padding = padding;
+        var initialRadius = CardRadius(size, IsExpanded);
+        var padding = UseNotch
+            ? (IsExpanded
+                ? new Thickness(WidgetLayout.IslandEarWidth + 14, 10, WidgetLayout.IslandEarWidth + 14, 14)
+                : peek
+                    ? new Thickness(WidgetLayout.IslandEarWidth + 12, 5, WidgetLayout.IslandEarWidth + 12, 6)
+                    : new Thickness(WidgetLayout.IslandEarWidth + 8, 3, WidgetLayout.IslandEarWidth + 8, 4))
+            : (IsExpanded ? new Thickness(16, 14, 16, 14) : peek ? new Thickness(14, 6, 14, 6) : new Thickness(8));
 
-        // Nội dung có kích thước CỐ ĐỊNH bằng đích đến và bị cắt theo thẻ: khi thẻ co giãn bằng lò xo, WPF không phải đo/sắp xếp lại
-        // cả cây giao diện ở mỗi khung hình (nguyên nhân chính của việc khựng), chỉ khung cửa sổ đổi.
         if (child is FrameworkElement fixedChild)
         {
-            fixedChild.Width = Math.Max(1, size.Width - padding.Left - padding.Right - 2);
-            fixedChild.Height = Math.Max(1, size.Height - padding.Top - padding.Bottom - 2);
+            var borderSubtract = UseNotch ? 0 : 2;
+            fixedChild.Width = Math.Max(1, size.Width - padding.Left - padding.Right - borderSubtract);
+            fixedChild.Height = Math.Max(1, size.Height - padding.Top - padding.Bottom - borderSubtract);
             fixedChild.HorizontalAlignment = HorizontalAlignment.Left;
             fixedChild.VerticalAlignment = VerticalAlignment.Top;
         }
 
-        _card.ClipToBounds = true;
-        _card.Child = child;
+        if (UseNotch)
+        {
+            EnsureNotchVisualTree();
+            _card.Background = Brushes.Transparent;
+            _card.BorderBrush = Brushes.Transparent;
+            _card.BorderThickness = new Thickness(0);
+            _card.Padding = new Thickness(0);
+            _card.CornerRadius = new CornerRadius(0);
+            _card.ClipToBounds = false;
+
+            _notchRim!.Stroke = WidgetStyle.SurfaceRimBrush(dark: true);
+            _notchContent!.Padding = padding;
+            _notchContent.Child = child;
+            UpdateNotchVisuals(size.Width, size.Height, initialRadius);
+        }
+        else
+        {
+            _notchFill = null;
+            _notchRim = null;
+            _notchContent = null;
+            _card.CornerRadius = new CornerRadius(initialRadius);
+            _card.Background = _glass ? GlassCardBrush : (_tint ??= new SolidColorBrush(IslandBase));
+            _card.BorderBrush = WidgetStyle.SurfaceRimBrush(dark: true);
+            _card.BorderThickness = new Thickness(1);
+            _card.Padding = padding;
+            _card.ClipToBounds = true;
+            _card.Child = child;
+        }
+
         ApplyTint(peek ? _peekTint : TintFor(Level));
 
         if (crossfade && Animations)
@@ -426,7 +456,7 @@ public abstract class ExtraWidgetWindow : Window
             _h.Value = Height;
             _l.Value = Left;
             _t.Value = Top;
-            _r.Value = _card?.CornerRadius.TopLeft ?? radius;
+            _r.Value = UseNotch ? _notchRadius : (_card?.CornerRadius.TopLeft ?? radius);
             _w.Velocity = _h.Velocity = _l.Velocity = _t.Velocity = _r.Velocity = 0;
             _box = new Rect(Left, Top, Width, Height);
             _morphing = true;
@@ -546,8 +576,115 @@ public abstract class ExtraWidgetWindow : Window
 
         if (_card is not null)
         {
-            _card.CornerRadius = new CornerRadius(Math.Max(0, _r.Value));
+            if (UseNotch)
+            {
+                UpdateNotchVisuals(Math.Max(8, _w.Value), Math.Max(8, _h.Value), Math.Max(0, _r.Value));
+            }
+            else
+            {
+                _card.CornerRadius = new CornerRadius(Math.Max(0, _r.Value));
+            }
         }
+    }
+
+    private double _notchRadius;
+
+    private void EnsureNotchVisualTree()
+    {
+        if (_card is null || (_notchFill is not null && _notchRim is not null && _notchContent is not null))
+        {
+            return;
+        }
+
+        _tint ??= new SolidColorBrush(IslandBase);
+        _notchFill = new Path
+        {
+            Fill = _tint,
+            IsHitTestVisible = true
+        };
+        _notchRim = new Path
+        {
+            StrokeThickness = 1,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false
+        };
+        _notchContent = new Border
+        {
+            Background = Brushes.Transparent,
+            ClipToBounds = true
+        };
+
+        var grid = new Grid();
+        grid.Children.Add(_notchFill);
+        grid.Children.Add(_notchContent);
+        grid.Children.Add(_notchRim);
+        _card.Child = grid;
+    }
+
+    private void UpdateNotchVisuals(double rawWidth, double rawHeight, double radius)
+    {
+        if (_notchFill is null || _notchRim is null || _notchContent is null)
+        {
+            return;
+        }
+
+        _notchRadius = radius;
+        var w = Math.Max(28, rawWidth);
+        var h = Math.Max(20, rawHeight);
+        var ear = Math.Min(WidgetLayout.IslandEarWidth, Math.Max(4, w * 0.14));
+        var earY = Math.Min(ear, Math.Max(4, h * 0.34));
+        var r = Math.Max(2, Math.Min(radius, Math.Min((w - (2 * ear)) * 0.45, Math.Max(2, h - earY - 1))));
+
+        // Nền tai thỏ liền mép trên (y = 0): hai tai thỏ trên uốn lõm mượt kiểu MacBook Notch, đáy bo tròn r.
+        var fillFig = new PathFigure { StartPoint = new Point(0, 0), IsClosed = true, IsFilled = true };
+        fillFig.Segments.Add(new LineSegment(new Point(w, 0), isStroked: false));
+        fillFig.Segments.Add(new BezierSegment(
+            new Point(w - (ear * 0.45), 0),
+            new Point(w - ear, earY * 0.35),
+            new Point(w - ear, earY),
+            isStroked: true));
+        fillFig.Segments.Add(new LineSegment(new Point(w - ear, h - r), isStroked: true));
+        fillFig.Segments.Add(new ArcSegment(new Point(w - ear - r, h), new Size(r, r), 0, false, SweepDirection.Clockwise, isStroked: true));
+        fillFig.Segments.Add(new LineSegment(new Point(ear + r, h), isStroked: true));
+        fillFig.Segments.Add(new ArcSegment(new Point(ear, h - r), new Size(r, r), 0, false, SweepDirection.Clockwise, isStroked: true));
+        fillFig.Segments.Add(new LineSegment(new Point(ear, earY), isStroked: true));
+        fillFig.Segments.Add(new BezierSegment(
+            new Point(ear, earY * 0.35),
+            new Point(ear * 0.45, 0),
+            new Point(0, 0),
+            isStroked: true));
+
+        var fillGeo = new PathGeometry();
+        fillGeo.Figures.Add(fillFig);
+        fillGeo.Freeze();
+
+        // Viền mảnh ôm 2 tai thỏ và đáy (bỏ nét đỉnh y = 0 để tai thỏ hòa liền sát mép trên màn hình).
+        var rimFig = new PathFigure { StartPoint = new Point(w - 0.5, 0.5), IsClosed = false, IsFilled = false };
+        rimFig.Segments.Add(new BezierSegment(
+            new Point(w - (ear * 0.45), 0.5),
+            new Point(w - ear - 0.5, earY * 0.35),
+            new Point(w - ear - 0.5, earY),
+            isStroked: true));
+        rimFig.Segments.Add(new LineSegment(new Point(w - ear - 0.5, h - r), isStroked: true));
+        rimFig.Segments.Add(new ArcSegment(new Point(w - ear - r, h - 0.5), new Size(r, r), 0, false, SweepDirection.Clockwise, isStroked: true));
+        rimFig.Segments.Add(new LineSegment(new Point(ear + r, h - 0.5), isStroked: true));
+        rimFig.Segments.Add(new ArcSegment(new Point(ear + 0.5, h - r), new Size(r, r), 0, false, SweepDirection.Clockwise, isStroked: true));
+        rimFig.Segments.Add(new LineSegment(new Point(ear + 0.5, earY), isStroked: true));
+        rimFig.Segments.Add(new BezierSegment(
+            new Point(ear + 0.5, earY * 0.35),
+            new Point(ear * 0.45, 0.5),
+            new Point(0.5, 0.5),
+            isStroked: true));
+
+        var rimGeo = new PathGeometry();
+        rimGeo.Figures.Add(rimFig);
+        rimGeo.Freeze();
+
+        _notchFill.Data = fillGeo;
+        _notchRim.Data = rimGeo;
+        _notchContent.Clip = fillGeo;
     }
 
     /// <summary>
@@ -669,16 +806,20 @@ public abstract class ExtraWidgetWindow : Window
     public DesktopHostResult Pin(DesktopHostService host, DesktopPinningMode mode) =>
         host.Attach(new WindowInteropHelper(this).EnsureHandle(), mode);
 
-    protected static TextBlock Text(string text, double size, bool bold = false, double opacity = 1, bool wrap = false) => new()
+    protected static TextBlock Text(string text, double size, bool bold = false, double opacity = 1, bool wrap = false)
     {
-        Text = text,
-        FontSize = size,
-        FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
-        Foreground = Brushes.White,
-        Opacity = opacity,
-        TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
-        TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis
-    };
+        var secondary = opacity < 0.88;
+        return new TextBlock
+        {
+            Text = text,
+            FontSize = size,
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = WidgetStyle.Brush(secondary ? WidgetStyle.TextSecondaryDark : WidgetStyle.TextPrimaryDark),
+            Opacity = secondary ? Math.Max(0.88, opacity + 0.2) : opacity,
+            TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis
+        };
+    }
 
     /// <summary>Biểu tượng thói quen để hiện trong widget: emoji thì bỏ tiền tố <c>emoji:</c>; biểu tượng Fluent (không có chữ) thì dùng dấu chấm.</summary>
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
@@ -715,12 +856,12 @@ public abstract class ExtraWidgetWindow : Window
     protected static string IconText(string icon) =>
         icon.StartsWith(HabitIcon.EmojiPrefix, StringComparison.Ordinal) ? icon[HabitIcon.EmojiPrefix.Length..] : "•";
 
-    /// <summary>WPF chỉ vẽ emoji đơn sắc: ép màu trắng để thấy rõ trên nền tối thay vì mặc định đen.</summary>
-    protected static TextBlock Emoji(string emoji, double size) => new() { Text = emoji, FontSize = size, Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Emoji") };
+    /// <summary>WPF chỉ vẽ emoji đơn sắc: ép màu sáng (#F4F7FB) để thấy rõ trên nền tối thay vì mặc định đen.</summary>
+    protected static TextBlock Emoji(string emoji, double size) => new() { Text = emoji, FontSize = size, Foreground = WidgetStyle.Brush(WidgetStyle.TextPrimaryDark), FontFamily = new FontFamily("Segoe UI Emoji") };
 
     protected static Border Bar(double fraction, double width, Color from, Color to, double height = 7)
     {
-        var track = new Border { Height = height, Width = width, CornerRadius = new CornerRadius(height / 2), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Left };
+        var track = new Border { Height = height, Width = width, CornerRadius = new CornerRadius(height / 2), Background = WidgetStyle.TrackBrush(dark: true), HorizontalAlignment = HorizontalAlignment.Left };
         track.Child = new Border
         {
             CornerRadius = new CornerRadius(height / 2),
@@ -735,7 +876,7 @@ public abstract class ExtraWidgetWindow : Window
     protected static Grid Ring(double fraction, double size, double thickness, Color color, UIElement center)
     {
         var grid = new Grid { Width = size, Height = size };
-        grid.Children.Add(new Ellipse { Stroke = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), StrokeThickness = thickness });
+        grid.Children.Add(new Ellipse { Stroke = WidgetStyle.TrackBrush(dark: true), StrokeThickness = thickness });
 
         var f = Math.Max(0, Math.Min(0.9999, fraction));
 
@@ -775,7 +916,7 @@ public abstract class ExtraWidgetWindow : Window
         }
         catch (FormatException)
         {
-            return Color.FromRgb(139, 92, 246);
+            return WidgetStyle.Emerald;
         }
     }
 
@@ -830,9 +971,9 @@ public sealed class BuddyWidgetWindow : ExtraWidgetWindow
         var mood = MoodFor(data, Now());
         var color = mood switch
         {
-            Mood.AllDone => Color.FromRgb(52, 211, 153),
-            Mood.AtRisk => Color.FromRgb(251, 191, 36),
-            _ => Color.FromRgb(167, 139, 250)
+            Mood.AllDone => WidgetStyle.AccentMint,
+            Mood.AtRisk => WidgetStyle.Amber,
+            _ => WidgetStyle.AccentTeal
         };
 
         var fraction = data.TodayDue == 0 ? 0 : data.TodayFraction;
@@ -869,7 +1010,7 @@ public sealed class BuddyWidgetWindow : ExtraWidgetWindow
         info.Children.Add(new Border { Height = 8 });
         info.Children.Add(Text(data.TodayDue == 0 ? HostText.NothingDue : $"{HostText.Today}  {HostText.Progress(data.TodayDone, data.TodayDue)}", 12, opacity: 0.9));
         info.Children.Add(new Border { Height = 4 });
-        info.Children.Add(Bar(data.TodayFraction, 110, Color.FromRgb(139, 92, 246), Color.FromRgb(236, 72, 153)));
+        info.Children.Add(Bar(data.TodayFraction, 110, WidgetStyle.AccentMint, WidgetStyle.AccentTeal));
 
         if (data.FreezeTokens > 0)
         {
@@ -1002,7 +1143,7 @@ public sealed class GoalsWidgetWindow : ExtraWidgetWindow
         Grid.SetColumn(right, 1);
         head.Children.Add(right);
         stack.Children.Add(head);
-        stack.Put(Bar(fraction, 168, Color.FromRgb(139, 92, 246), Color.FromRgb(236, 72, 153), 5), 6);
+        stack.Put(Bar(fraction, 168, WidgetStyle.AccentMint, WidgetStyle.AccentTeal, 5), 6);
         return stack;
     }
 
@@ -1027,7 +1168,7 @@ public sealed class GoalsWidgetWindow : ExtraWidgetWindow
         {
             var emoji = ChallengeCatalog.Find(challenge.Challenge.TemplateId)?.Emoji ?? "🏁";
             stack.Put(Text($"{emoji} {challenge.Challenge.Title}", 12));
-            stack.Put(Row(challenge.Fraction, HostText.GoalsDay(challenge.DayNumber, challenge.Challenge.Days), Color.FromRgb(139, 92, 246)));
+            stack.Put(Row(challenge.Fraction, HostText.GoalsDay(challenge.DayNumber, challenge.Challenge.Days), WidgetStyle.AccentMint));
         }
 
         return stack;
@@ -1036,7 +1177,7 @@ public sealed class GoalsWidgetWindow : ExtraWidgetWindow
     private static UIElement Row(double fraction, string label, Color accent)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(Bar(fraction, 170, accent, Color.FromRgb(236, 72, 153)));
+        row.Children.Add(Bar(fraction, 170, accent, WidgetStyle.AccentTeal));
         var text = Text(label, 11, opacity: 0.85);
         text.Margin = new Thickness(8, 0, 0, 0);
         row.Children.Add(text);
@@ -1056,6 +1197,8 @@ public sealed class MultiGridWidgetWindow : ExtraWidgetWindow
     public MultiGridWidgetWindow() : base("HabitGrid Multi Grid")
     {
     }
+
+    public bool GlobalDiscreet { get; set; }
 
     protected override Size CompactSize => new(146, 22 + Math.Max(1, _data?.Rows.Count ?? 1) * 12);
 
@@ -1157,7 +1300,7 @@ public sealed class MultiGridWidgetWindow : ExtraWidgetWindow
             line.ColumnDefinitions.Add(new ColumnDefinition());
 
             var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            titles.Children.Add(Text($"{IconText(row.Icon)} {row.Name}", 12, bold: true));
+            titles.Children.Add(Text($"{IconText(row.Icon)} {WidgetStyle.MaskName(row.Name, isDiscreetHabit: false, GlobalDiscreet)}", 12, bold: true));
             titles.Children.Add(Text($"🔥 {row.Streak}", 11, opacity: 0.8));
             line.Children.Add(titles);
 
@@ -1173,8 +1316,8 @@ public sealed class MultiGridWidgetWindow : ExtraWidgetWindow
     internal static Brush Fill(MultiGridRow row, int value) => value switch
     {
         1 => new SolidColorBrush(Hex(row.ColorHue)),
-        2 => new SolidColorBrush(Color.FromRgb(56, 189, 248)),
-        _ => new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF))
+        2 => new SolidColorBrush(WidgetStyle.SkyBright),
+        _ => WidgetStyle.CardElevatedBrush(dark: true)
     };
 
     private static Canvas Heatmap(MultiGridRow row, int weeks)
@@ -1201,7 +1344,7 @@ public sealed class MultiGridWidgetWindow : ExtraWidgetWindow
 /// <summary>Phiên Focus đang chạy để hiện trên widget: <see cref="Display"/> là chữ trên viên thuốc, <see cref="Fraction"/> là tiến độ 0..1 của vòng.</summary>
 public sealed record FocusSnapshot(string Display, double Fraction, string? Habit, bool Paused, bool IsBreak, string Clock = "");
 
-/// <summary>Dữ liệu của widget gộp: Buddy, danh sách Hôm nay (check được), Mục tiêu và lưới thói quen (hai mục sau chỉ có khi Plus).</summary>
+/// <summary>Dữ liệu của widget gộp: Buddy, danh sách Hôm nay (check được), Mục tiêu và lưới thói quen (hai mục sau chỉ có khi Pro).</summary>
 public sealed record HubData(
     BuddyWidgetData Buddy,
     IReadOnlyList<QuickItem> Today,
@@ -1210,3 +1353,384 @@ public sealed record HubData(
     WidgetStatsData? Stats = null,
     Guid? GoalOfDayHabitId = null,
     IReadOnlyList<HabitGrid.Core.Domain.QuickTodo>? QuickTodos = null);
+
+/// <summary>Dữ liệu của widget Momentum Strip (Pro): điểm Momentum tổng, chuỗi hiện tại và số dư Xu.</summary>
+public sealed record MomentumWidgetData(MomentumResult Momentum, int CurrentStreak, int CoinsBalance);
+
+/// <summary>
+/// Widget Pro 5.0 — Time-of-Day Smart Widget: tự động chuyển danh sách thói quen giữa Sáng / Chiều / Tối theo giờ thực tế.
+/// </summary>
+public sealed class TimeOfDayWidgetWindow : ExtraWidgetWindow
+{
+    private IReadOnlyList<QuickItem> _allItems = [];
+
+    public TimeOfDayWidgetWindow() : base("HabitGrid Time of Day")
+    {
+    }
+
+    public Func<DateTime> Now { get; set; } = () => DateTime.Now;
+
+    public Func<QuickItem, Task>? OnToggle { get; set; }
+
+    public bool GlobalDiscreet { get; set; }
+
+    public static TimeOfDay SlotFor(DateTime nowLocal) => nowLocal.Hour switch
+    {
+        < 12 => TimeOfDay.Morning,
+        < 17 => TimeOfDay.Afternoon,
+        _ => TimeOfDay.Evening
+    };
+
+    private static (string Icon, string Label, Color Accent) SlotMeta(TimeOfDay slot) => slot switch
+    {
+        TimeOfDay.Morning => ("🌅", HostText.SlotMorning, WidgetStyle.Amber),
+        TimeOfDay.Afternoon => ("☀️", HostText.SlotAfternoon, WidgetStyle.Emerald),
+        _ => ("🌙", HostText.SlotEvening, WidgetStyle.Sky)
+    };
+
+    private IReadOnlyList<QuickItem> CurrentSlotItems(out TimeOfDay slot)
+    {
+        var current = SlotFor(Now());
+        slot = current;
+        var matching = _allItems.Where(i => i.Habit.TimeOfDay == current).ToList();
+        if (matching.Count > 0)
+        {
+            return matching;
+        }
+
+        return _allItems.Where(i => i.Habit.TimeOfDay == TimeOfDay.Anytime).Take(5).ToList();
+    }
+
+    protected override Size CompactSize => new(220, 58);
+
+    protected override Size ExpandedSize
+    {
+        get
+        {
+            var items = CurrentSlotItems(out _);
+            var rows = Math.Max(1, Math.Min(items.Count, 5));
+            return new Size(292, 62 + rows * 34);
+        }
+    }
+
+    public void Update(IReadOnlyList<QuickItem> todayItems)
+    {
+        _allItems = todayItems ?? [];
+        Render();
+        RefreshLayout();
+    }
+
+    protected override UIElement BuildCompact()
+    {
+        var items = CurrentSlotItems(out var slot);
+        var (icon, label, accent) = SlotMeta(slot);
+        var done = items.Count(i => i.IsDone);
+        var next = items.FirstOrDefault(i => !i.IsDone && !i.IsSkipped);
+
+        var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var badge = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(17),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B)),
+            Child = Emoji(icon, 16)
+        };
+        if (badge.Child is FrameworkElement fe)
+        {
+            fe.HorizontalAlignment = HorizontalAlignment.Center;
+            fe.VerticalAlignment = VerticalAlignment.Center;
+        }
+        row.Children.Add(badge);
+
+        var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 6, 0) };
+        texts.Children.Add(Text(label, 12.5, bold: true));
+        var subText = next is not null
+            ? WidgetStyle.MaskName(next.Name, next.Habit.IsDiscreet, GlobalDiscreet)
+            : items.Count == 0 ? HostText.TimeOfDayEmpty : HostText.AllDone;
+        texts.Children.Add(Text(subText, 10.5, opacity: 0.78));
+        Grid.SetColumn(texts, 1);
+        row.Children.Add(texts);
+
+        var allDone = done == items.Count && items.Count > 0;
+        var pillLabel = Text(HostText.Progress(done, items.Count), 11, bold: true);
+        if (allDone)
+        {
+            pillLabel.Foreground = WidgetStyle.Brush(WidgetStyle.OnAccent);
+        }
+
+        var pill = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = allDone
+                ? WidgetStyle.AccentGradient()
+                : WidgetStyle.GlassControlFillBrush(dark: true),
+            BorderBrush = allDone ? Brushes.Transparent : WidgetStyle.SurfaceRimBrush(dark: true),
+            BorderThickness = new Thickness(allDone ? 0 : 1),
+            Child = pillLabel
+        };
+        Grid.SetColumn(pill, 2);
+        row.Children.Add(pill);
+
+        return row;
+    }
+
+    protected override UIElement BuildExpanded()
+    {
+        var items = CurrentSlotItems(out var slot);
+        var (icon, label, accent) = SlotMeta(slot);
+        var done = items.Count(i => i.IsDone);
+
+        var stack = new StackPanel();
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(Text($"{icon} {label}", 14, bold: true));
+        var count = Text(HostText.Progress(done, items.Count), 12, bold: true, opacity: 0.85);
+        Grid.SetColumn(count, 1);
+        head.Children.Add(count);
+        stack.Children.Add(head);
+
+        if (items.Count == 0)
+        {
+            stack.Put(Text(HostText.TimeOfDayEmpty, 12, opacity: 0.75, wrap: true), 10);
+            return stack;
+        }
+
+        foreach (var item in items.Take(5))
+        {
+            var card = new Border
+            {
+                Height = 28,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 0, 8, 0),
+                Background = WidgetStyle.CardFillBrush(dark: true),
+                BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand
+            };
+
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dot = new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(item.IsDone ? 0 : 1.5),
+                BorderBrush = new SolidColorBrush(accent),
+                Background = item.IsDone ? WidgetStyle.AccentGradient() : Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = item.IsDone ? Text("✓", 10, bold: true) : null
+            };
+            if (dot.Child is TextBlock tb)
+            {
+                tb.Foreground = WidgetStyle.Brush(WidgetStyle.OnAccent);
+                tb.HorizontalAlignment = HorizontalAlignment.Center;
+                tb.VerticalAlignment = VerticalAlignment.Center;
+            }
+            line.Children.Add(dot);
+
+            var name = Text(WidgetStyle.MaskName(item.Name, item.Habit.IsDiscreet, GlobalDiscreet), 12, opacity: item.IsDone ? 0.65 : 0.96);
+            if (item.IsDone)
+            {
+                name.TextDecorations = TextDecorations.Strikethrough;
+            }
+            name.Margin = new Thickness(8, 0, 6, 0);
+            name.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(name, 1);
+            line.Children.Add(name);
+
+            if (item.IsNumeric)
+            {
+                var num = Text($"{item.Value}/{item.Target}", 10.5, opacity: 0.8);
+                num.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(num, 2);
+                line.Children.Add(num);
+            }
+
+            var captured = item;
+            card.Child = line;
+            card.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            card.MouseLeftButtonUp += async (_, e) =>
+            {
+                e.Handled = true;
+                WidgetStyle.PlayBounce(card, 0.96);
+                if (OnToggle is { } toggle && !captured.IsSkipped)
+                {
+                    await toggle(captured);
+                }
+            };
+            stack.Put(card, 6);
+        }
+
+        return stack;
+    }
+}
+
+/// <summary>
+/// Widget Pro 5.0 — Momentum Strip Widget: hiển thị điểm Momentum tổng (0..100), đường cong sparkline, chuỗi và Xu.
+/// </summary>
+public sealed class MomentumWidgetWindow : ExtraWidgetWindow
+{
+    private MomentumWidgetData? _data;
+
+    public MomentumWidgetWindow() : base("HabitGrid Momentum")
+    {
+    }
+
+    protected override Size CompactSize => new(236, 58);
+
+    protected override Size ExpandedSize => new(300, 148);
+
+    public void Update(MomentumWidgetData data)
+    {
+        _data = data;
+        Render();
+    }
+
+    private static (string Arrow, Color Color) TrendStyle(MomentumTrend trend) => trend switch
+    {
+        MomentumTrend.Rising => ("↗", WidgetStyle.AccentMint),
+        MomentumTrend.Recovering => ("⤴", WidgetStyle.AccentTeal),
+        MomentumTrend.Dipping => ("↘", WidgetStyle.Amber),
+        _ => ("→", WidgetStyle.SkyBright)
+    };
+
+    private static Canvas BuildSparkline(IReadOnlyList<MomentumPoint> curve, double width, double height, Color accent)
+    {
+        var canvas = new Canvas { Width = width, Height = height };
+        var pts = curve.Count > 14 ? curve.Skip(curve.Count - 14).ToList() : curve.ToList();
+        if (pts.Count < 2)
+        {
+            return canvas;
+        }
+
+        var poly = new Polyline
+        {
+            Stroke = new SolidColorBrush(accent),
+            StrokeThickness = 2,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round
+        };
+
+        var step = width / Math.Max(1, pts.Count - 1);
+        for (var i = 0; i < pts.Count; i++)
+        {
+            var x = i * step;
+            var y = height - 2 - (Math.Clamp(pts[i].Score, 0, 100) / 100.0 * (height - 4));
+            poly.Points.Add(new Point(x, y));
+        }
+
+        canvas.Children.Add(poly);
+
+        var last = poly.Points[^1];
+        var dot = new Ellipse { Width = 5, Height = 5, Fill = new SolidColorBrush(accent) };
+        Canvas.SetLeft(dot, last.X - 2.5);
+        Canvas.SetTop(dot, last.Y - 2.5);
+        canvas.Children.Add(dot);
+
+        return canvas;
+    }
+
+    protected override UIElement BuildCompact()
+    {
+        var data = _data!;
+        var (arrow, accent) = TrendStyle(data.Momentum.Trend);
+
+        var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var scorePill = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(9, 4, 9, 4),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var scoreRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var num = Text(data.Momentum.CurrentScore.ToString(System.Globalization.CultureInfo.InvariantCulture), 15, bold: true);
+        num.Foreground = new SolidColorBrush(accent);
+        scoreRow.Children.Add(num);
+        var dir = Text(" " + arrow, 12, bold: true);
+        dir.Foreground = new SolidColorBrush(accent);
+        dir.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.Children.Add(dir);
+        scorePill.Child = scoreRow;
+        row.Children.Add(scorePill);
+
+        var spark = BuildSparkline(data.Momentum.Curve, 76, 26, accent);
+        spark.VerticalAlignment = VerticalAlignment.Center;
+        spark.Margin = new Thickness(8, 0, 8, 0);
+        Grid.SetColumn(spark, 1);
+        row.Children.Add(spark);
+
+        var badges = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+        badges.Children.Add(Text($"🔥 {data.CurrentStreak}", 11, bold: true));
+        badges.Children.Add(Text($"🪙 {data.CoinsBalance}", 10.5, opacity: 0.85));
+        Grid.SetColumn(badges, 2);
+        row.Children.Add(badges);
+
+        return row;
+    }
+
+    protected override UIElement BuildExpanded()
+    {
+        var data = _data!;
+        var (arrow, accent) = TrendStyle(data.Momentum.Trend);
+
+        var stack = new StackPanel();
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        head.Children.Add(Text($"⚡ {HostText.MomentumTitle}", 14, bold: true));
+        var deltaText = data.Momentum.DeltaToday >= 0 ? $"+{data.Momentum.DeltaToday}" : data.Momentum.DeltaToday.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var score = Text($"{data.Momentum.CurrentScore}/100 {arrow} ({deltaText})", 13, bold: true);
+        score.Foreground = new SolidColorBrush(accent);
+        Grid.SetColumn(score, 1);
+        head.Children.Add(score);
+        stack.Children.Add(head);
+
+        var sparkWrap = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = WidgetStyle.CardFillBrush(dark: true),
+            BorderBrush = WidgetStyle.CardBorderBrush(dark: true),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = BuildSparkline(data.Momentum.Curve, 244, 42, accent)
+        };
+        stack.Put(sparkWrap, 10);
+
+        var footer = new Grid();
+        footer.ColumnDefinitions.Add(new ColumnDefinition());
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        footer.Children.Add(Text(HostText.MomentumPeak(data.Momentum.PeakScore), 11, opacity: 0.78));
+        var streak = Text($"🔥 {HostText.PanelDays(data.CurrentStreak)}", 11.5, bold: true);
+        streak.Margin = new Thickness(0, 0, 12, 0);
+        Grid.SetColumn(streak, 1);
+        footer.Children.Add(streak);
+
+        var coins = Text($"🪙 {data.CoinsBalance}", 11.5, bold: true);
+        Grid.SetColumn(coins, 2);
+        footer.Children.Add(coins);
+
+        stack.Put(footer, 10);
+        return stack;
+    }
+}

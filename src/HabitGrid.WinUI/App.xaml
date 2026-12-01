@@ -10,6 +10,8 @@
                 <local:FontResources />
                 <ResourceDictionary Source="Themes/Tokens.xaml" />
                 <ResourceDictionary Source="Themes/Controls.xaml" />
+                <ResourceDictionary Source="Themes/ObsidianTheme.xaml" />
+                <ResourceDictionary Source="Themes/MacOSTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

@@ -130,7 +130,14 @@ public class HabitsViewModelTests
 
         var vm = NewVm(f);
         await vm.LoadAsync();
-        var outboxBefore = Count(f, "sync_outbox");
+        var habitWrites = 0;
+        f.Bus.Changed += (_, change) =>
+        {
+            if (change.Entity == DataEntity.Habit)
+            {
+                habitWrites++;
+            }
+        };
 
         await vm.MoveAsync(vm.Items.Single(i => i.Name == "D"), 1);
         vm.Items.Select(i => i.Name).Should().Equal("A", "D", "B", "C");
@@ -141,7 +148,7 @@ public class HabitsViewModelTests
         await vm.MoveAsync(vm.Items.Single(i => i.Name == "C"), 0);
         vm.Items.Select(i => i.Name).Should().Equal("C", "D", "B", "A");
 
-        (Count(f, "sync_outbox") - outboxBefore).Should().Be(3, "mỗi lần kéo-thả chỉ ghi một dòng");
+        habitWrites.Should().Be(3, "mỗi lần kéo-thả chỉ ghi một dòng");
     }
 
     [Fact]
@@ -168,6 +175,126 @@ public class HabitsViewModelTests
         vm.Items.Select(i => i.Habit.SortKey).Should().BeInAscendingOrder(StringComparer.Ordinal);
         vm.Items.Select(i => i.Habit.SortKey).Distinct().Should().HaveCount(3);
         vm.Items[2].Id.Should().Be(first.Id);
+    }
+
+    [Fact]
+    public async Task FilterAndSort_SearchTimeAreaAndSortModes_UpdateItemsAndDisableReorder()
+    {
+        using var f = new AppFixture();
+        var areas = new AreaService(new HabitGrid.Data.V3.HabitAreaRepository(f.Database, new HlcClock("test")), new FreeEntitlements());
+        var (_, _, healthArea) = await areas.SaveAsync(null, "Sức khỏe", "💪", "#10B981");
+
+        var morning = await f.AddAsync("Chạy bộ", time: TimeOfDay.Morning, startDaysAgo: 10);
+        var evening = await f.AddAsync("Đọc sách", time: TimeOfDay.Evening, startDaysAgo: 10);
+        await f.LogAsync(evening, AppFixture.Today, 1);
+        await f.LogAsync(evening, AppFixture.Today.AddDays(-1), 1);
+
+        var vm = new HabitsViewModel(f.Habits, f.Logs, f.Days) { AreasService = areas };
+        await vm.LoadAsync();
+        await vm.AssignAreaAsync(vm.Items.Single(i => i.Id == morning.Id), healthArea!.Id);
+
+        vm.CanReorder.Should().BeTrue();
+        vm.ActiveCount.Should().Be(2);
+        vm.BestStreak.Should().Be(2);
+
+        vm.SearchQuery = "đọc";
+        vm.Items.Select(i => i.Id).Should().Equal(evening.Id);
+        vm.CanReorder.Should().BeFalse();
+
+        vm.SearchQuery = string.Empty;
+        vm.TimeFilter = TimeOfDay.Morning;
+        vm.Items.Select(i => i.Id).Should().Equal(morning.Id);
+
+        vm.TimeFilter = null;
+        vm.AreaFilterId = healthArea.Id;
+        vm.Items.Select(i => i.Id).Should().Equal(morning.Id);
+        vm.Items[0].Area!.Name.Should().Be("Sức khỏe");
+
+        vm.AreaFilterId = null;
+        vm.SortMode = HabitsSortMode.BestStreak;
+        vm.Items.Select(i => i.Id).Should().Equal(evening.Id, morning.Id);
+        vm.CanReorder.Should().BeFalse();
+
+        vm.SortMode = HabitsSortMode.Custom;
+        vm.CanReorder.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task FreeLimit_BlocksUnarchiveUndoDeleteAndDuplicate_WhenAtMaxActiveHabits()
+    {
+        using var f = new AppFixture();
+        var entitlements = new FreeEntitlements();
+        for (var i = 1; i <= FreeEntitlements.FreeMaxActiveHabits; i++)
+        {
+            await f.AddAsync($"Habit {i}");
+        }
+
+        var vm = new HabitsViewModel(f.Habits, f.Logs, f.Days) { Entitlements = entitlements };
+        await vm.LoadAsync();
+
+        // Duplicate blocked at 5/5.
+        (await vm.DuplicateAsync(vm.Items[0])).Should().BeFalse();
+        vm.ErrorMessage.Should().Be("limit.habits");
+
+        // Archive one, add a replacement to reach 5/5 again, then Unarchive & Undo must be blocked.
+        var archived = vm.Items[0];
+        await vm.ArchiveAsync(archived);
+        vm.LastUndo!.Kind.Should().Be(HabitsUndoKind.Archived);
+        vm.LastUndo.HabitName.Should().Be(archived.Name);
+
+        await f.AddAsync("Replacement 5");
+        await vm.UndoLastAsync();
+        vm.ErrorMessage.Should().Be("limit.habits");
+
+        vm.ShowArchived = true;
+        await vm.LoadAsync();
+        await vm.UnarchiveAsync(vm.Items.Single());
+        vm.ErrorMessage.Should().Be("limit.habits");
+        (await f.Habits.CountActiveAsync()).Should().Be(FreeEntitlements.FreeMaxActiveHabits);
+    }
+
+    [Fact]
+    public async Task Archive_CanBeUndoneWithLastUndo_AndDuplicateCreatesCopy()
+    {
+        using var f = new AppFixture();
+        var original = await f.AddAsync("Thiền sáng", time: TimeOfDay.Morning);
+        var vm = NewVm(f);
+        await vm.LoadAsync();
+
+        (await vm.DuplicateAsync(vm.Items.Single(), "(bản sao)")).Should().BeTrue();
+        vm.Items.Should().HaveCount(2);
+        vm.Items.Should().Contain(i => i.Name == "Thiền sáng (bản sao)" && i.TimeOfDay == TimeOfDay.Morning);
+
+        await vm.ArchiveAsync(vm.Items.Single(i => i.Id == original.Id));
+        vm.Items.Should().HaveCount(1);
+        vm.LastUndo!.Kind.Should().Be(HabitsUndoKind.Archived);
+
+        await vm.UndoLastAsync();
+        vm.Items.Should().HaveCount(2);
+        vm.LastUndo.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ToggleMatrixDay_TogglesLogAndBlocksReadOnlyHabits()
+    {
+        using var f = new AppFixture();
+        var habit = await f.AddAsync("Uống nước", startDaysAgo: 10);
+        var vm = new HabitsViewModel(f.Habits, f.Logs, f.Days) { Settings = f.Settings };
+        await vm.LoadAsync();
+
+        var item = vm.Items.Single();
+        item.MatrixCells.Should().HaveCount(MatrixBoardBuilder.PlusDays);
+
+        (await vm.ToggleMatrixDayAsync(item, AppFixture.Today)).Should().BeTrue();
+        (await f.Logs.GetAsync(habit.Id, AppFixture.Today))!.Status.Should().Be(DayStatus.Done);
+
+        await f.Settings.SetAsync(ReadOnlyHabits.Key, ReadOnlyHabits.Format([habit.Id]));
+        await vm.LoadAsync();
+
+        var ro = vm.Items.Single();
+        ro.IsReadOnly.Should().BeTrue();
+        (await vm.ToggleMatrixDayAsync(ro, AppFixture.Today)).Should().BeFalse();
+        vm.ErrorMessage.Should().Be("plan.readonly");
     }
 
     private static long Count(AppFixture f, string table)

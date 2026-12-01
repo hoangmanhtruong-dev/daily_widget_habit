@@ -8,13 +8,21 @@ plugins:
 exclude:
   - specs
   - v2
+  - v3
+  - v4
   - third-party
   - habit-tracker-widget-spec.md
   - habitgrid-ui-spec.md
   - implementation-status.md
   - poc-report.md
+  - PLAN-v1.1.1.md
+  - store/GUIDE-SUBMISSION.md
   - store/HUONG-DAN-DIEN-HO-SO.md
   - store/privacy-policy-paste.txt
+  - store/v1.1-update.md
+  - store/v4.0-update.md
+  - store/v5.0-update.md
+  - store/v6.0-update.md
   - PRIVACY-POLICY.md
   - store/screenshots
   - store/store-listing.md

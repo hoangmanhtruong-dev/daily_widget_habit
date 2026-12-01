@@ -1,26 +1,52 @@
-using HabitGrid.Core.Domain;
 using HabitGrid.Presentation.Services;
-using HabitGrid.Presentation.Templates;
+using HabitGrid.Presentation.Theming;
 using HabitGrid.Presentation.ViewModels;
+using HabitGrid.WinUI.Controls;
+using HabitGrid.WinUI.Pages.Onboarding;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
-using Microsoft.UI.Xaml.Shapes;
 
 namespace HabitGrid.WinUI.Pages;
 
-/// <summary>Luồng làm quen toàn trang. Trạng thái ở <see cref="OnboardingViewModel"/>; trang chỉ dựng giao diện và chuyển bước.</summary>
+/// <summary>
+/// Shell điều phối luồng làm quen 5 bước kiểu Split-Screen:
+/// cột trái chạy từng view bước độc lập; cột phải hiển thị <see cref="OnboardingPreviewPane"/> cập nhật tức thì.
+/// </summary>
 public sealed partial class OnboardingPage : Page
 {
-    private bool _syncing;
+    private const double SplitFrom = 920;
+
+    private readonly ThemeService _theme = App.Host.Get<ThemeService>();
+    private readonly OnboardingPreviewPane _previewPane;
+    private readonly WelcomeStepView _welcomeView;
+    private readonly GoalsStepView _goalsView;
+    private readonly HabitsStepView _habitsView;
+    private readonly BuddyStepView _buddyView;
+    private readonly ReminderStepView _reminderView;
+    private readonly List<Border> _progressPills = [];
+
+    private bool? _isCompact;
+    private OnboardingStep? _lastRenderedStep;
 
     public OnboardingPage()
     {
         ViewModel = App.Host.Get<OnboardingViewModel>();
         InitializeComponent();
-        BuildStaticTexts();
+
+        _previewPane = new OnboardingPreviewPane(ViewModel);
+        _welcomeView = new WelcomeStepView(ViewModel) { VerticalAlignment = VerticalAlignment.Center };
+        _goalsView = new GoalsStepView(ViewModel) { VerticalAlignment = VerticalAlignment.Center };
+        _habitsView = new HabitsStepView(ViewModel) { VerticalAlignment = VerticalAlignment.Top };
+        _buddyView = new BuddyStepView(ViewModel) { VerticalAlignment = VerticalAlignment.Center };
+        _reminderView = new ReminderStepView(ViewModel) { VerticalAlignment = VerticalAlignment.Center };
+
+        BuildChrome();
+        WireEvents();
+        ApplyLayout(1280);
+        ApplyStep(animate: false);
     }
 
     public OnboardingViewModel ViewModel { get; }
@@ -31,11 +57,12 @@ public sealed partial class OnboardingPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _theme.Changed += OnThemeChanged;
 
         try
         {
             await ViewModel.RestoreAsync();
-            RebuildAll();
+            RebuildAll(animate: false);
         }
         catch (Exception ex)
         {
@@ -43,216 +70,252 @@ public sealed partial class OnboardingPage : Page
         }
     }
 
-    // ------------------------------------------------------------------ dựng giao diện
-
-    private void BuildStaticTexts()
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        // Tắt hiệu ứng xuất hiện dần của GridView: dựng lại danh sách không được nhấp nháy.
-        TopicGrid.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
-        SuggestionGrid.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
-        BuddyColorGrid.ItemContainerTransitions = new Microsoft.UI.Xaml.Media.Animation.TransitionCollection();
+        base.OnNavigatedFrom(e);
+        _theme.Changed -= OnThemeChanged;
+    }
 
-        WelcomeTitle.Text = Ui.T("onboarding.welcome.title");
-        WelcomeBody.Text = Ui.T("onboarding.welcome.body");
-        StartButton.Content = Ui.T("onboarding.start");
-        SkipButton.Content = Ui.T("onboarding.haveData");
-        GoalsTitle.Text = Ui.T("onboarding.goals.title");
-        GoalsHint.Text = Ui.T("onboarding.goals.hint");
-        HabitsTitle.Text = Ui.T("onboarding.habits.title");
-        HabitsHint.Text = Ui.T("onboarding.habits.hint");
-        CustomBox.PlaceholderText = Ui.T("onboarding.custom.placeholder");
-        CustomAddButton.Content = Ui.T("onboarding.custom.add");
-        BuddyTitle.Text = Ui.T("onboarding.buddy.title");
-        BuddyBody.Text = Ui.T("onboarding.buddy.body");
-        ReminderTitle.Text = Ui.T("onboarding.reminder.title");
-        ReminderBody.Text = Ui.T("onboarding.reminder.body");
-        BackButton.Content = Ui.T("onboarding.back");
+    // ------------------------------------------------------------------ dựng shell & nối sự kiện
 
-        foreach (var topic in OnboardingViewModel.AllTopics)
-        {
-            var toggle = new ToggleButton
-            {
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new TextBlock { Text = Ui.TopicEmoji(topic), FontSize = 20 },
-                        new TextBlock { Text = Ui.TopicTitle(topic), VerticalAlignment = VerticalAlignment.Center }
-                    }
-                },
-                Tag = topic,
-                Style = (Style)Application.Current.Resources["ChipStyle"],
-                Margin = new Thickness(0, 0, 10, 10),
-                Padding = new Thickness(18, 10, 18, 10)
-            };
-            toggle.Click += OnTopicClick;
-            TopicGrid.Items.Add(toggle);
-        }
+    private void BuildChrome()
+    {
+        PreviewHost.Content = _previewPane;
 
-        foreach (var hex in HabitCreationService.PresetColors)
-        {
-            BuddyColorGrid.Items.Add(new Ellipse { Width = 28, Height = 28, Fill = Ui.Brush(hex), Tag = hex, Margin = new Thickness(4) });
-        }
-
-        foreach (var key in new[] { "reminder.none", "reminder.morning", "reminder.evening", "reminder.custom" })
-        {
-            ReminderRadio.Add(Ui.T(key));
-        }
+        StepHost.Children.Add(_welcomeView);
+        StepHost.Children.Add(_goalsView);
+        StepHost.Children.Add(_habitsView);
+        StepHost.Children.Add(_buddyView);
+        StepHost.Children.Add(_reminderView);
 
         for (var i = 0; i < OnboardingViewModel.StepCount; i++)
         {
-            Dots.Children.Add(new Ellipse { Width = 8, Height = 8 });
+            ProgressPills.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var pill = new Border { Height = 4, CornerRadius = new CornerRadius(2) };
+            Grid.SetColumn(pill, i);
+            ProgressPills.Children.Add(pill);
+            _progressPills.Add(pill);
         }
+
+        Motion.Interactive(NextButton);
+        SizeChanged += (_, e) => ApplyLayout(e.NewSize.Width);
     }
 
-    private void RebuildAll()
+    private void WireEvents()
     {
-        _syncing = true;
-
-        try
-        {
-            foreach (var toggle in TopicGrid.Items.OfType<ToggleButton>())
+        _welcomeView.LanguageSelected += async (_, lang) =>
+            await Guard(async () =>
             {
-                toggle.IsChecked = ViewModel.SelectedTopics.Contains((HabitTopic)toggle.Tag);
-            }
-
-            BuddyNameBox.Text = ViewModel.BuddyName;
-            BuddyColorGrid.SelectedIndex = HabitCreationService.PresetColors.ToList()
-                .FindIndex(c => c.Equals(ViewModel.BuddyColor, StringComparison.OrdinalIgnoreCase));
-            BuddyBubble.Background = BuddyBrush(ViewModel.BuddyColor);
-            ReminderRadio.SelectedIndex = (int)ViewModel.ReminderChoice;
-            CustomTimePicker.Time = ViewModel.CustomReminderTime.ToTimeSpan();
-            CustomTimePicker.Visibility = ViewModel.ReminderChoice == ReminderChoice.Custom ? Visibility.Visible : Visibility.Collapsed;
-        }
-        finally
-        {
-            _syncing = false;
-        }
-
-        RebuildSuggestions();
-        RebuildPicked();
-        ApplyStep();
-    }
-
-    private void RebuildSuggestions()
-    {
-        SuggestionGrid.Items.Clear();
-        var language = Ui.Loc.Language;
-
-        foreach (var template in ViewModel.Suggestions)
-        {
-            var card = new ToggleButton
-            {
-                Tag = template,
-                Style = (Style)Application.Current.Resources["ChipStyle"],
-                IsChecked = ViewModel.IsPicked(template),
-                Margin = new Thickness(0, 0, 8, 8),
-                Padding = new Thickness(12, 8, 12, 8),
-                Width = 210,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Content = new StackPanel
+                if (App.MainWindowInstance is { } window)
                 {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 10,
-                    Children =
-                    {
-                        new TextBlock { Text = template.Emoji, FontSize = 20, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock
-                        {
-                            Text = template.Name(language),
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            MaxWidth = 150,
-                            VerticalAlignment = VerticalAlignment.Center
-                        }
-                    }
+                    await window.SetLanguageAsync(lang);
                 }
-            };
-            card.Click += OnSuggestionClick;
-            SuggestionGrid.Items.Add(card);
-        }
+            });
+
+        _welcomeView.ThemeModeSelected += async (_, mode) =>
+            await Guard(async () =>
+            {
+                if (App.MainWindowInstance is { } window)
+                {
+                    await window.SetThemeAsync(_theme.Theme, mode);
+                }
+            });
+
+        _welcomeView.StartRequested += async (_, _) => await Guard(GoNextAsync);
+        _welcomeView.SkipRequested += async (_, _) => await Guard(SkipAsync);
+
+        _goalsView.StateChanged += OnStepStateChanged;
+        _habitsView.StateChanged += OnStepStateChanged;
+        _buddyView.StateChanged += OnStepStateChanged;
+        _reminderView.StateChanged += OnStepStateChanged;
+
+        _buddyView.TryCheckInRequested += (_, _) =>
+        {
+            ViewModel.TogglePreviewCheckIn(0);
+            _buddyView.Refresh();
+            _previewPane.Refresh();
+        };
+
+        _previewPane.PreviewCheckInToggled += (_, _) =>
+        {
+            _buddyView.Refresh();
+            _previewPane.Refresh();
+        };
     }
 
-    private void RebuildPicked()
+    private void OnStepStateChanged(object? sender, EventArgs e)
     {
-        PickedList.Items.Clear();
-
-        foreach (var pick in ViewModel.Picked)
-        {
-            var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 6) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            row.Children.Add(new TextBlock { Text = pick.Emoji, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
-
-            var name = new TextBox { Text = pick.Name, MaxLength = HabitValidator.MaxNameLength };
-            name.TextChanged += (_, _) => pick.Name = name.Text;
-            Grid.SetColumn(name, 1);
-            row.Children.Add(name);
-
-            if (pick.HasNumericTarget)
-            {
-                var target = new NumberBox
-                {
-                    Value = pick.Target,
-                    Minimum = 1,
-                    Maximum = 100000,
-                    Width = 96,
-                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
-                };
-                target.ValueChanged += (_, e) =>
-                {
-                    if (!double.IsNaN(e.NewValue))
-                    {
-                        pick.Target = (int)e.NewValue;
-                    }
-                };
-                Grid.SetColumn(target, 2);
-                row.Children.Add(target);
-            }
-
-            var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(8, 6, 8, 6) };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, $"{Ui.T("editor.reminder.remove")}: {pick.Name}");
-            remove.Click += (_, _) =>
-            {
-                ViewModel.RemovePicked(pick);
-                RebuildPicked();
-                RebuildSuggestions();
-                UpdateButtons();
-            };
-            Grid.SetColumn(remove, 3);
-            row.Children.Add(remove);
-
-            PickedList.Items.Add(row);
-        }
-    }
-
-    private void ApplyStep()
-    {
-        WelcomePanel.Visibility = Show(OnboardingStep.Welcome);
-        GoalsPanel.Visibility = Show(OnboardingStep.Goals);
-        HabitsPanel.Visibility = Show(OnboardingStep.Habits);
-        BuddyPanel.Visibility = Show(OnboardingStep.Buddy);
-        ReminderPanel.Visibility = Show(OnboardingStep.Reminder);
-        Footer.Visibility = ViewModel.Step == OnboardingStep.Welcome ? Visibility.Collapsed : Visibility.Visible;
-
-        NextButton.Content = Ui.T(ViewModel.IsLastStep ? "onboarding.finish" : "onboarding.next");
-        StepText.Text = Ui.Loc.Format("onboarding.step", ViewModel.StepIndex + 1, OnboardingViewModel.StepCount);
-
-        var accent = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentBrandBrush"];
-        var idle = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["StrokeSubtleBrush"];
-        for (var i = 0; i < Dots.Children.Count; i++)
-        {
-            ((Ellipse)Dots.Children[i]).Fill = i <= ViewModel.StepIndex ? accent : idle;
-        }
-
+        _previewPane.Refresh();
         UpdateButtons();
     }
 
+    private void OnThemeChanged(object? sender, ThemePalette palette)
+    {
+        RefreshAllViews();
+        UpdateProgressPills();
+    }
+
+    // ------------------------------------------------------------------ bố cục & hiển thị
+
+    private void ApplyLayout(double width)
+    {
+        if (width <= 0)
+        {
+            return;
+        }
+
+        var compact = width < SplitFrom;
+        if (_isCompact == compact)
+        {
+            return;
+        }
+
+        _isCompact = compact;
+        LayoutRoot.ColumnDefinitions.Clear();
+        LayoutRoot.RowDefinitions.Clear();
+
+        if (compact)
+        {
+            LayoutRoot.Padding = new Thickness(0);
+            LayoutRoot.ColumnSpacing = 0;
+            LayoutRoot.RowSpacing = 0;
+            LayoutRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            LayoutRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            LayoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            LayoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            WizardPane.Padding = new Thickness(20, 14, 20, 14);
+            Grid.SetRow(WizardPane, 0);
+            Grid.SetColumn(WizardPane, 0);
+
+            SplitDivider.Width = double.NaN;
+            SplitDivider.Height = 1;
+            SplitDivider.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SplitDivider.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(SplitDivider, 1);
+            Grid.SetColumn(SplitDivider, 0);
+
+            Grid.SetRow(PreviewHost, 2);
+            Grid.SetColumn(PreviewHost, 0);
+
+            PreviewHost.Padding = new Thickness(20, 14, 20, 16);
+            PreviewHost.MaxHeight = 270;
+            _previewPane.VerticalAlignment = VerticalAlignment.Top;
+            _previewPane.SetCompact(true);
+        }
+        else
+        {
+            LayoutRoot.Padding = new Thickness(0);
+            LayoutRoot.ColumnSpacing = 0;
+            LayoutRoot.RowSpacing = 0;
+            LayoutRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(11, GridUnitType.Star) });
+            LayoutRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            LayoutRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(13, GridUnitType.Star) });
+            LayoutRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            WizardPane.Padding = new Thickness(40, 28, 36, 28);
+            Grid.SetRow(WizardPane, 0);
+            Grid.SetColumn(WizardPane, 0);
+
+            SplitDivider.Width = 1;
+            SplitDivider.Height = double.NaN;
+            SplitDivider.HorizontalAlignment = HorizontalAlignment.Center;
+            SplitDivider.VerticalAlignment = VerticalAlignment.Stretch;
+            Grid.SetRow(SplitDivider, 0);
+            Grid.SetColumn(SplitDivider, 1);
+
+            Grid.SetRow(PreviewHost, 0);
+            Grid.SetColumn(PreviewHost, 2);
+
+            PreviewHost.Padding = new Thickness(32, 28, 36, 28);
+            PreviewHost.MaxHeight = double.PositiveInfinity;
+            _previewPane.VerticalAlignment = VerticalAlignment.Center;
+            _previewPane.SetCompact(false);
+        }
+    }
+
+    private void ApplyChromeTexts()
+    {
+        var back = Ui.T("onboarding.back");
+        var skip = Ui.T("onboarding.haveData");
+        var next = Ui.T(ViewModel.IsLastStep ? "onboarding.finish" : "onboarding.next");
+
+        BackButton.Content = back;
+        AutomationProperties.SetName(BackButton, back);
+        TopSkipButton.Content = skip;
+        AutomationProperties.SetName(TopSkipButton, skip);
+        NextButton.Content = next;
+        AutomationProperties.SetName(NextButton, next);
+        StepText.Text = Ui.Loc.Format("onboarding.step", ViewModel.StepIndex + 1, OnboardingViewModel.StepCount);
+    }
+
+    private void RebuildAll(bool animate)
+    {
+        RefreshAllViews();
+        ApplyStep(animate);
+    }
+
+    private void RefreshAllViews()
+    {
+        _welcomeView.Refresh();
+        _goalsView.Refresh();
+        _habitsView.Refresh();
+        _buddyView.Refresh();
+        _reminderView.Refresh();
+        _previewPane.Refresh();
+    }
+
+    private void ApplyStep(bool animate)
+    {
+        _welcomeView.Visibility = Show(OnboardingStep.Welcome);
+        _goalsView.Visibility = Show(OnboardingStep.Goals);
+        _habitsView.Visibility = Show(OnboardingStep.Habits);
+        _buddyView.Visibility = Show(OnboardingStep.Buddy);
+        _reminderView.Visibility = Show(OnboardingStep.Reminder);
+        StepHost.VerticalAlignment = ViewModel.Step == OnboardingStep.Habits ? VerticalAlignment.Top : VerticalAlignment.Center;
+
+        var showChrome = ViewModel.Step != OnboardingStep.Welcome ? Visibility.Visible : Visibility.Collapsed;
+        TopBar.Visibility = showChrome;
+        Footer.Visibility = showChrome;
+
+        ApplyChromeTexts();
+        UpdateProgressPills();
+        UpdateButtons();
+
+        if (_lastRenderedStep != ViewModel.Step)
+        {
+            _lastRenderedStep = ViewModel.Step;
+            StepScroll.ChangeView(null, 0, null, disableAnimation: true);
+
+            if (animate)
+            {
+                Motion.Enter(StepViewFor(ViewModel.Step));
+            }
+        }
+    }
+
+    private void UpdateProgressPills()
+    {
+        var active = (Brush)Application.Current.Resources["AccentBrandBrush"];
+        var idle = (Brush)Application.Current.Resources["BorderSubtleBrush"];
+
+        for (var i = 0; i < _progressPills.Count; i++)
+        {
+            _progressPills[i].Background = i <= ViewModel.StepIndex ? active : idle;
+            _progressPills[i].Opacity = i < ViewModel.StepIndex ? 0.65 : 1.0;
+        }
+    }
+
     private Visibility Show(OnboardingStep step) => ViewModel.Step == step ? Visibility.Visible : Visibility.Collapsed;
+
+    private UIElement StepViewFor(OnboardingStep step) => step switch
+    {
+        OnboardingStep.Welcome => _welcomeView,
+        OnboardingStep.Goals => _goalsView,
+        OnboardingStep.Habits => _habitsView,
+        OnboardingStep.Buddy => _buddyView,
+        _ => _reminderView
+    };
 
     private void UpdateButtons()
     {
@@ -260,22 +323,22 @@ public sealed partial class OnboardingPage : Page
         NextButton.IsEnabled = ViewModel.CanGoNext && !ViewModel.IsBusy;
     }
 
-    // ------------------------------------------------------------------ hỗ trợ kiểm thử
+    // ------------------------------------------------------------------ API công khai (MainWindow & SmokeRunner)
+
+    /// <summary>Đổi ngôn ngữ ngay trong lúc đang onboarding mà không thoát khỏi luồng.</summary>
+    public void RefreshLanguage()
+    {
+        ViewModel.RefreshLocalization();
+        ApplyChromeTexts();
+        RefreshAllViews();
+        UpdateButtons();
+    }
 
     /// <summary>Bước nào đang hiển thị (cho smoke test kiểm tra giao diện thật sự đổi bước).</summary>
-    public bool IsPanelVisible(OnboardingStep step) => step switch
-    {
-        OnboardingStep.Welcome => WelcomePanel.Visibility == Visibility.Visible,
-        OnboardingStep.Goals => GoalsPanel.Visibility == Visibility.Visible,
-        OnboardingStep.Habits => HabitsPanel.Visibility == Visibility.Visible,
-        OnboardingStep.Buddy => BuddyPanel.Visibility == Visibility.Visible,
-        _ => ReminderPanel.Visibility == Visibility.Visible
-    };
+    public bool IsPanelVisible(OnboardingStep step) => StepViewFor(step).Visibility == Visibility.Visible;
 
     /// <summary>Dựng lại giao diện theo ViewModel (smoke test đổi ViewModel trực tiếp rồi gọi hàm này).</summary>
-    public void RefreshForSmoke() => RebuildAll();
-
-    // ------------------------------------------------------------------ tương tác
+    public void RefreshForSmoke() => RebuildAll(animate: false);
 
     /// <summary>Sang bước kế (dùng cho nút và smoke test).</summary>
     public async Task GoNextAsync()
@@ -288,25 +351,21 @@ public sealed partial class OnboardingPage : Page
 
         if (await ViewModel.NextAsync())
         {
-            if (ViewModel.Step == OnboardingStep.Habits)
-            {
-                RebuildSuggestions();
-                RebuildPicked();
-            }
-
-            ApplyStep();
+            RefreshAllViews();
+            ApplyStep(animate: true);
         }
     }
 
     public async Task GoBackAsync()
     {
         await ViewModel.BackAsync();
-        ApplyStep();
+        RefreshAllViews();
+        ApplyStep(animate: true);
     }
 
     public async Task FinishAsync()
     {
-        FinishError.IsOpen = false;
+        _reminderView.ShowError(null);
         var result = await ViewModel.FinishAsync();
 
         if (result.Succeeded)
@@ -315,143 +374,24 @@ public sealed partial class OnboardingPage : Page
             return;
         }
 
-        FinishError.Message = string.Join(" ", result.Errors.Select(e => ValidationText.For(Ui.Loc, e)).Distinct());
-        FinishError.IsOpen = true;
+        var message = string.Join(" ", result.Errors.Select(e => ValidationText.For(Ui.Loc, e)).Distinct());
+        _reminderView.ShowError(message);
         UpdateButtons();
     }
 
-    private async void OnStartClick(object sender, RoutedEventArgs e) => await Guard(GoNextAsync);
+    // ------------------------------------------------------------------ sự kiện nút shell
+
+    private async Task SkipAsync()
+    {
+        await ViewModel.SkipAsync();
+        Completed?.Invoke(this, null);
+    }
 
     private async void OnNextClick(object sender, RoutedEventArgs e) => await Guard(GoNextAsync);
 
     private async void OnBackClick(object sender, RoutedEventArgs e) => await Guard(GoBackAsync);
 
-    private async void OnSkipClick(object sender, RoutedEventArgs e) =>
-        await Guard(async () =>
-        {
-            await ViewModel.SkipAsync();
-            Completed?.Invoke(this, null);
-        });
-
-    private void OnTopicClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: HabitTopic topic } toggle)
-        {
-            return;
-        }
-
-        if (!ViewModel.ToggleTopic(topic))
-        {
-            toggle.IsChecked = false;
-            GoalsInfo.Message = Ui.T("onboarding.limit.topics");
-            GoalsInfo.IsOpen = true;
-        }
-        else
-        {
-            GoalsInfo.IsOpen = false;
-        }
-
-        UpdateButtons();
-    }
-
-    private void OnSuggestionClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: HabitTemplate template } card)
-        {
-            return;
-        }
-
-        if (!ViewModel.TogglePick(template))
-        {
-            card.IsChecked = false;
-            HabitsInfo.Message = Ui.T("onboarding.limit.picks");
-            HabitsInfo.IsOpen = true;
-        }
-        else
-        {
-            HabitsInfo.IsOpen = false;
-            RebuildPicked();
-        }
-
-        UpdateButtons();
-    }
-
-    private void OnCustomAddClick(object sender, RoutedEventArgs e) => AddCustom();
-
-    private void OnCustomKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            AddCustom();
-            e.Handled = true;
-        }
-    }
-
-    private void AddCustom()
-    {
-        if (ViewModel.AddCustom(CustomBox.Text))
-        {
-            CustomBox.Text = string.Empty;
-            HabitsInfo.IsOpen = false;
-            RebuildPicked();
-        }
-        else if (ViewModel.Picked.Count >= OnboardingViewModel.MaxPicks)
-        {
-            HabitsInfo.Message = Ui.T("onboarding.limit.picks");
-            HabitsInfo.IsOpen = true;
-        }
-
-        UpdateButtons();
-    }
-
-    private void OnBuddyNameChanged(object sender, TextChangedEventArgs e)
-    {
-        if (!_syncing)
-        {
-            ViewModel.BuddyName = BuddyNameBox.Text;
-            UpdateButtons();
-        }
-    }
-
-    private void OnBuddyColorSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_syncing && BuddyColorGrid.SelectedItem is Ellipse { Tag: string hex })
-        {
-            ViewModel.BuddyColor = hex;
-            BuddyBubble.Background = BuddyBrush(hex);
-        }
-    }
-
-    private static Microsoft.UI.Xaml.Media.Brush BuddyBrush(string hex)
-    {
-        try
-        {
-            return Ui.GradientBrush(HabitGradient.From(hex));
-        }
-        catch (FormatException)
-        {
-            return Ui.SoftBrush(hex);
-        }
-    }
-
-    private void OnReminderChanged(object? sender, EventArgs e)
-    {
-        if (_syncing || ReminderRadio.SelectedIndex < 0)
-        {
-            return;
-        }
-
-        ViewModel.ReminderChoice = (ReminderChoice)ReminderRadio.SelectedIndex;
-        CustomTimePicker.Visibility = ViewModel.ReminderChoice == ReminderChoice.Custom ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void OnCustomTimeChanged(object sender, TimePickerValueChangedEventArgs e)
-    {
-        if (!_syncing)
-        {
-            ViewModel.CustomReminderTime = TimeOnly.FromTimeSpan(e.NewTime);
-        }
-    }
+    private async void OnSkipClick(object sender, RoutedEventArgs e) => await Guard(SkipAsync);
 
     /// <summary>Mọi handler async phải bắt lỗi: một lỗi ở đây không được làm app thoát.</summary>
     private static async Task Guard(Func<Task> action)

@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using HabitGrid.Core.Domain;
+using HabitGrid.Core.Domain.Momentum;
 using HabitGrid.Core.Domain.Monetization;
 using HabitGrid.Core.Domain.Widgets;
 using HabitGrid.Data.V3;
@@ -10,14 +11,25 @@ using HabitGrid.Core.Services;
 namespace HabitGrid.WidgetHost;
 
 /// <summary>
-/// Widget Plus (M1): Buddy, Mục tiêu, Multi Grid. Hiện khi app chính báo có Plus (<c>plan.isPlus</c>) và người dùng bật trong Cài đặt
-/// (mặc định tắt). Hết Plus thì ẩn nhưng cấu hình bật/tắt và vị trí vẫn giữ. Dữ liệu do <see cref="WidgetDataService"/> dựng.
+/// Widget Pro: Buddy, Mục tiêu, Multi Grid, Time-of-Day Smart Widget và Momentum Strip Widget.
+/// Hiện khi app chính báo có Pro (<c>plan.isPlus</c> kèm chữ ký DPAPI <see cref="SettingKeys.PlanSignature"/> hợp lệ) và người dùng bật trong Cài đặt.
 /// </summary>
 public sealed partial class WidgetController
 {
+    public const string TimeOfDayWidgetEnabledKey = "widgets.timeofday.enabled";
+    public const string MomentumWidgetEnabledKey = "widgets.momentum.enabled";
+    private const string TimeOfDayPositionKey = "widget.pos.timeofday";
+    private const string MomentumPositionKey = "widget.pos.momentum";
+
     private readonly Dictionary<ExtraWidget, ExtraWidgetWindow> _extras = [];
+    private TimeOfDayWidgetWindow? _timeOfDayWidget;
+    private MomentumWidgetWindow? _momentumWidget;
     private readonly LiveEntitlements _entitlements = new();
     private WidgetDataService? _data;
+
+    public TimeOfDayWidgetWindow? TimeOfDayWidget => _timeOfDayWidget;
+
+    public MomentumWidgetWindow? MomentumWidget => _momentumWidget;
 
     private PinChoice? _appliedPin;
     private readonly DesktopPinningMode? _envPin = DesktopHostService.PinOverride;
@@ -66,6 +78,8 @@ public sealed partial class WidgetController
         "buddy" => (92, 92),
         "goals" => (190, 52),
         "multigrid" => (146, 94),
+        "timeofday" => (220, 58),
+        "momentum" => (236, 58),
         "moment" => (160, 190),
         "today" => (300, 150),
         "hub" => (WidgetLayout.HubWidth, WidgetLayout.HubHeight),
@@ -127,7 +141,7 @@ public sealed partial class WidgetController
         }
 
         var clock = new HlcClock(Environment.MachineName + ":widgets-extra");
-        var days = new DayProvider(TimeSpan.Zero);
+        var days = _dayProvider;
         var profile = new ProfileRepository(_database, clock, null);
         var wardrobe = new BuddyWardrobeService(_settings, profile, new AchievementRepository(_database, clock, null), _entitlements, days);
         var challenges = new ChallengeService(_settings, _habits, _logs, _entitlements, days);
@@ -135,12 +149,25 @@ public sealed partial class WidgetController
         return _data = new WidgetDataService(_habits, _logs, profile, wardrobe, challenges, weekly, days);
     }
 
-    /// <summary>App chính đã báo có Plus (kể cả đang dùng thử).</summary>
+    /// <summary>
+    /// Kiểm tra quyền HabitGrid Pro từ SQLite kèm xác minh chữ ký toàn vẹn DPAPI HMAC-SHA256 (<see cref="SettingKeys.PlanSignature"/>).
+    /// Fail-safe về Free nếu bị sửa tay trong SQLite hoặc thiếu chữ ký hợp lệ.
+    /// </summary>
     private async Task<bool> IsPlusAsync()
     {
-        var plus = await _settings.GetAsync(PlusService.PlusFlagKey) == "1";
-        _entitlements.Set(plus);
-        return plus;
+        var rawPlus = await _settings.GetAsync(PlusService.PlusFlagKey);
+        if (rawPlus != "1")
+        {
+            _entitlements.Set(false);
+            return false;
+        }
+
+        var readOnlyRaw = await _settings.GetAsync(ReadOnlyHabits.Key) ?? string.Empty;
+        var signature = await _settings.GetAsync(SettingKeys.PlanSignature);
+        var payload = $"{rawPlus}|{readOnlyRaw}";
+        var verified = IntegrityStore.Verify(PlusService.PlanSignPurpose, payload, signature);
+        _entitlements.Set(verified);
+        return verified;
     }
 
     /// <summary>Tạo/đóng từng widget theo quyền + cài đặt rồi cập nhật dữ liệu. Gọi khi khởi động, khi dữ liệu đổi và mỗi ~30 giây.</summary>
@@ -186,10 +213,134 @@ public sealed partial class WidgetController
                     goals.Update(await Data().GoalsAsync());
                     break;
                 case MultiGridWidgetWindow grid:
+                    grid.GlobalDiscreet = _discreet;
                     grid.Update(await Data().MultiGridAsync());
                     break;
             }
         }
+
+        await SyncProV5WidgetsAsync(plus);
+    }
+
+    /// <summary>Đồng bộ 2 widget Pro mới của v5.0: Time-of-Day Smart Widget và Momentum Strip Widget.</summary>
+    private async Task SyncProV5WidgetsAsync(bool isPro)
+    {
+        var showTod = isPro && await _settings.GetAsync(TimeOfDayWidgetEnabledKey) == "1";
+        if (!showTod)
+        {
+            if (_timeOfDayWidget is not null)
+            {
+                TryClose(_timeOfDayWidget);
+                _timeOfDayWidget = null;
+            }
+        }
+        else
+        {
+            if (_timeOfDayWidget is null)
+            {
+                _timeOfDayWidget = await CreateTimeOfDayWidgetAsync();
+            }
+
+            _timeOfDayWidget.GlobalDiscreet = _discreet;
+            _timeOfDayWidget.Update(_quick.Items);
+        }
+
+        var showMomentum = isPro && await _settings.GetAsync(MomentumWidgetEnabledKey) == "1";
+        if (!showMomentum)
+        {
+            if (_momentumWidget is not null)
+            {
+                TryClose(_momentumWidget);
+                _momentumWidget = null;
+            }
+        }
+        else
+        {
+            if (_momentumWidget is null)
+            {
+                _momentumWidget = await CreateMomentumWidgetAsync();
+            }
+
+            var activeHabits = (await _habits.GetAllActiveAsync()).Where(h => h.Kind != HabitKind.Quit).ToList();
+            var ids = activeHabits.Select(h => h.Id).ToList();
+            var today = CurrentDay();
+            var logsByHabit = ids.Count > 0
+                ? await _logs.GetRangeForHabitsAsync(ids, today.AddDays(-120), today)
+                : new Dictionary<Guid, IReadOnlyList<DayLog>>();
+            var logs = logsByHabit.Values.SelectMany(list => list).ToList();
+            var momentum = MomentumCalculator.CalculateOverall(activeHabits, logs, today, windowDays: 30);
+            var buddy = await Data().BuddyAsync();
+            var coinsRaw = await _settings.GetAsync("v4.wallet.coins");
+            var coins = int.TryParse(coinsRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) ? Math.Max(0, c) : 0;
+            _momentumWidget.Update(new MomentumWidgetData(momentum, buddy.Streak, coins));
+        }
+    }
+
+    private async Task<TimeOfDayWidgetWindow> CreateTimeOfDayWidgetAsync()
+    {
+        var window = new TimeOfDayWidgetWindow
+        {
+            EditMode = _editApplied,
+            GlobalDiscreet = _discreet,
+            OnToggle = item => ActAsync(item, 0)
+        };
+        window.Show();
+        window.Moved += async (_, _) =>
+        {
+            SnapToGrid(window);
+            await SavePositionAsync(TimeOfDayPositionKey, string.Create(CultureInfo.InvariantCulture, $"{(int)window.Left},{(int)window.Top}"));
+        };
+
+        var saved = await LoadPositionAsync(TimeOfDayPositionKey);
+        if (saved?.Split(',') is [var left, var top] && double.TryParse(left, CultureInfo.InvariantCulture, out var l) && double.TryParse(top, CultureInfo.InvariantCulture, out var t))
+        {
+            window.Left = l;
+            window.Top = t;
+        }
+        else
+        {
+            var slot = await DefaultSlotAsync("timeofday");
+            window.Left = slot.Left;
+            window.Top = slot.Top;
+        }
+
+        if (window.Pin(_desktop, DesktopPinningMode.DesktopLevel).UsedFallback)
+        {
+            _needsRepin = true;
+        }
+
+        return window;
+    }
+
+    private async Task<MomentumWidgetWindow> CreateMomentumWidgetAsync()
+    {
+        var window = new MomentumWidgetWindow { EditMode = _editApplied };
+        window.Show();
+        window.Moved += async (_, _) =>
+        {
+            SnapToGrid(window);
+            await SavePositionAsync(MomentumPositionKey, string.Create(CultureInfo.InvariantCulture, $"{(int)window.Left},{(int)window.Top}"));
+        };
+
+        var saved = await LoadPositionAsync(MomentumPositionKey);
+        if (saved?.Split(',') is [var left, var top] && double.TryParse(left, CultureInfo.InvariantCulture, out var l) && double.TryParse(top, CultureInfo.InvariantCulture, out var t))
+        {
+            window.Left = l;
+            window.Top = t;
+        }
+        else
+        {
+            var slot = await DefaultSlotAsync("momentum");
+            window.Left = slot.Left;
+            window.Top = slot.Top;
+        }
+
+        if (window.Pin(_desktop, DesktopPinningMode.DesktopLevel).UsedFallback)
+        {
+            _needsRepin = true;
+        }
+
+        return window;
     }
 
     private async Task<ExtraWidgetWindow> CreateExtraAsync(ExtraWidget kind)
@@ -301,6 +452,16 @@ public sealed partial class WidgetController
             ok &= !window.Pin(_desktop, DesktopPinningMode.DesktopLevel).UsedFallback;
         }
 
+        if (_timeOfDayWidget is not null)
+        {
+            ok &= !_timeOfDayWidget.Pin(_desktop, DesktopPinningMode.DesktopLevel).UsedFallback;
+        }
+
+        if (_momentumWidget is not null)
+        {
+            ok &= !_momentumWidget.Pin(_desktop, DesktopPinningMode.DesktopLevel).UsedFallback;
+        }
+
         return ok;
     }
 
@@ -319,15 +480,34 @@ public sealed partial class WidgetController
         }
 
         _extras.Clear();
+
+        if (_timeOfDayWidget is not null)
+        {
+            TryClose(_timeOfDayWidget);
+            _timeOfDayWidget = null;
+        }
+
+        if (_momentumWidget is not null)
+        {
+            TryClose(_momentumWidget);
+            _momentumWidget = null;
+        }
     }
 
-    /// <summary>Đặt cờ Plus (chỉ dùng cho tự kiểm tra trên CI).</summary>
-    public Task Settings_SetPlusForTestAsync(bool plus) => _settings.SetAsync(PlusService.PlusFlagKey, plus ? "1" : "0");
+    /// <summary>Đặt cờ Pro kèm chữ ký DPAPI hợp lệ (chỉ dùng cho tự kiểm tra trên CI).</summary>
+    public async Task Settings_SetPlusForTestAsync(bool plus)
+    {
+        var flag = plus ? "1" : "0";
+        await _settings.SetAsync(PlusService.PlusFlagKey, flag);
+        var readOnlyRaw = await _settings.GetAsync(ReadOnlyHabits.Key) ?? string.Empty;
+        var sig = IntegrityStore.Sign(PlusService.PlanSignPurpose, $"{flag}|{readOnlyRaw}");
+        await _settings.SetAsync(SettingKeys.PlanSignature, sig);
+    }
 
-    /// <summary>Bật cả ba widget Plus (chỉ dùng cho tự kiểm tra trên CI).</summary>
+    /// <summary>Bật cả ba widget Pro chuẩn (chỉ dùng cho tự kiểm tra trên CI).</summary>
     public async Task EnableExtrasForTestAsync()
     {
-        await _settings.SetAsync(PlusService.PlusFlagKey, "1");
+        await Settings_SetPlusForTestAsync(true);
 
         foreach (var kind in Enum.GetValues<ExtraWidget>())
         {

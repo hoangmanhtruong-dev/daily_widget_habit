@@ -31,7 +31,7 @@ public sealed partial class WidgetController
         }
 
         var allowed = LayoutMode == HabitGrid.Core.Domain.Widgets.WidgetLayoutMode.Separate
-                      && await _settings.GetAsync(PlusService.PlusFlagKey) == "1"
+                      && await IsPlusAsync()
                       && await _settings.GetAsync(MomentWidgetEnabledKey) != "0";
 
         if (!allowed)
@@ -45,14 +45,14 @@ public sealed partial class WidgetController
             return;
         }
 
-        _moments ??= new MomentService(new MomentStore(Path.Combine(DataDir, "moments")), new FreeEntitlements(), new DayProvider(TimeSpan.Zero));
+        _moments ??= new MomentService(new MomentStore(Path.Combine(DataDir, "moments")), new FreeEntitlements(), _dayProvider);
 
         if (_momentWidget is null)
         {
             await CreateMomentWidgetAsync();
         }
 
-        var habits = (await _habits.GetAllActiveAsync()).ToDictionary(h => h.Id, h => h.Name);
+        var habits = (await _habits.GetAllActiveAsync()).ToDictionary(h => h.Id, h => WidgetStyle.MaskName(h.Name, h.IsDiscreet, _discreet));
         var active = habits.Keys.ToList();
         _momentWidget!.Update(_moments.Latest(active), _moments.OneMonthAgo(CurrentDay(), active), habits);
     }

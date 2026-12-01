@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using HabitGrid.Core.Domain;
 using HabitGrid.Presentation.Services;
 using HabitGrid.Presentation.Templates;
+using DayOfWeekMask = HabitGrid.Core.Models.DayOfWeekMask;
 using IDayProvider = HabitGrid.Core.Services.IDayProvider;
 
 namespace HabitGrid.Presentation.ViewModels;
@@ -25,18 +26,38 @@ public enum ReminderChoice
     Custom
 }
 
-/// <summary>Một thói quen đang được chọn ở bước 3, người dùng sửa nhanh tên và mục tiêu.</summary>
+public enum OnboardingSchedulePreset
+{
+    TemplateDefault,
+    Daily,
+    Weekdays
+}
+
+/// <summary>Một thói quen đang được chọn ở bước 3, người dùng sửa nhanh tên, mục tiêu và lịch lặp.</summary>
 public sealed partial class PickedHabit : ObservableObject
 {
-    public PickedHabit(HabitTemplate? template, string name, string emoji, HabitKind kind, int target, string? unit, TimeOfDay time)
+    private bool _updatingLocalizedName;
+
+    public PickedHabit(
+        HabitTemplate? template,
+        string name,
+        string emoji,
+        HabitKind kind,
+        int target,
+        string? unit,
+        TimeOfDay time,
+        OnboardingSchedulePreset schedulePreset = OnboardingSchedulePreset.TemplateDefault,
+        bool isNameCustomized = false)
     {
         Template = template;
         _name = name;
         Emoji = emoji;
         Kind = kind;
         _target = target;
-        Unit = unit;
+        _unit = unit;
         TimeOfDay = time;
+        _schedulePreset = schedulePreset;
+        IsNameCustomized = isNameCustomized;
     }
 
     public HabitTemplate? Template { get; }
@@ -45,17 +66,60 @@ public sealed partial class PickedHabit : ObservableObject
 
     public HabitKind Kind { get; }
 
-    public string? Unit { get; }
-
     public TimeOfDay TimeOfDay { get; }
 
     public bool HasNumericTarget => Kind is HabitKind.Count or HabitKind.Duration;
+
+    public bool IsNameCustomized { get; set; }
 
     [ObservableProperty]
     private string _name;
 
     [ObservableProperty]
     private int _target;
+
+    [ObservableProperty]
+    private string? _unit;
+
+    [ObservableProperty]
+    private OnboardingSchedulePreset _schedulePreset = OnboardingSchedulePreset.TemplateDefault;
+
+    partial void OnNameChanged(string value)
+    {
+        if (!_updatingLocalizedName)
+        {
+            IsNameCustomized = true;
+        }
+    }
+
+    public HabitFrequency ResolveFrequency(DateOnly today) => SchedulePreset switch
+    {
+        OnboardingSchedulePreset.Weekdays => new HabitFrequency.WeekDays(OnboardingViewModel.WeekdaysMask),
+        OnboardingSchedulePreset.Daily => new HabitFrequency.Daily(),
+        _ => Template?.ToFrequency(today) ?? new HabitFrequency.Daily()
+    };
+
+    public void UpdateLocalizedTemplateFields(string language)
+    {
+        if (Template is null)
+        {
+            return;
+        }
+
+        Unit = Template.Unit(language);
+        if (!IsNameCustomized)
+        {
+            _updatingLocalizedName = true;
+            try
+            {
+                Name = Template.Name(language);
+            }
+            finally
+            {
+                _updatingLocalizedName = false;
+            }
+        }
+    }
 }
 
 public sealed record OnboardingResult(IReadOnlyList<Habit> Created, IReadOnlyList<ValidationError> Errors)
@@ -64,19 +128,24 @@ public sealed record OnboardingResult(IReadOnlyList<Habit> Created, IReadOnlyLis
 }
 
 /// <summary>
-/// Luồng làm quen (02-UX-SCREENS §2): chào → chọn chủ đề → chọn thói quen → đặt tên Buddy → nhắc nhở → hoàn tất.
-/// Bước "ghim widget" sẽ thêm khi có widget (SPEC-V2-05). Tiến độ được lưu để mở lại giữa chừng.
+/// Luồng làm quen (02-UX-SCREENS §2): chào → chọn chủ đề → chọn thói quen → đặt tên Buddy & chạm thử → nhắc nhở & Desktop Widget → hoàn tất.
+/// Tiến độ được lưu để mở lại giữa chừng.
 /// </summary>
 public sealed partial class OnboardingViewModel : ObservableObject
 {
     public const int MaxTopics = 3;
     public const int MaxPicks = 3;
 
+    public const DayOfWeekMask WeekdaysMask =
+        DayOfWeekMask.Monday | DayOfWeekMask.Tuesday | DayOfWeekMask.Wednesday | DayOfWeekMask.Thursday | DayOfWeekMask.Friday;
+
     private readonly HabitCreationService _creation;
     private readonly IProfileRepository _profile;
     private readonly ISettingsStore _settings;
     private readonly IDayProvider _dayProvider;
     private readonly ILocalizer _localizer;
+    private string _defaultBuddyName;
+    private bool _starterPicksSeeded;
 
     public OnboardingViewModel(
         HabitCreationService creation,
@@ -92,7 +161,14 @@ public sealed partial class OnboardingViewModel : ObservableObject
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
 
         _buddyColor = HabitCreationService.PresetColors[0];
-        _buddyName = localizer["onboarding.buddy.default"];
+        _defaultBuddyName = localizer["onboarding.buddy.default"];
+        _buddyName = _defaultBuddyName;
+
+        Picked.CollectionChanged += (_, _) =>
+        {
+            NormalizePreviewCheckIn();
+            OnPropertyChanged(nameof(CanGoNext));
+        };
     }
 
     public static IReadOnlyList<HabitTopic> AllTopics { get; } = Enum.GetValues<HabitTopic>();
@@ -120,6 +196,15 @@ public sealed partial class OnboardingViewModel : ObservableObject
 
     [ObservableProperty]
     private TimeOnly _customReminderTime = new(19, 30);
+
+    [ObservableProperty]
+    private bool _previewCheckedIn;
+
+    [ObservableProperty]
+    private int _previewCheckedIndex = -1;
+
+    [ObservableProperty]
+    private bool _enableDesktopWidget = true;
 
     [ObservableProperty]
     private bool _isBusy;
@@ -218,7 +303,16 @@ public sealed partial class OnboardingViewModel : ObservableObject
             return false;
         }
 
-        Picked.Add(new PickedHabit(null, name.Trim(), "✨", HabitKind.Boolean, 1, null, TimeOfDay.Anytime));
+        Picked.Add(new PickedHabit(
+            null,
+            name.Trim(),
+            "✨",
+            HabitKind.Boolean,
+            1,
+            null,
+            TimeOfDay.Anytime,
+            OnboardingSchedulePreset.TemplateDefault,
+            isNameCustomized: true));
         OnPropertyChanged(nameof(CanGoNext));
         return true;
     }
@@ -227,6 +321,124 @@ public sealed partial class OnboardingViewModel : ObservableObject
     {
         Picked.Remove(habit);
         OnPropertyChanged(nameof(CanGoNext));
+    }
+
+    /// <summary>Chạm thử check-in trên Live Preview (chỉ trạng thái UI, không ghi DayLog).</summary>
+    public bool TogglePreviewCheckIn(int habitIndex = 0)
+    {
+        if (habitIndex < 0)
+        {
+            return false;
+        }
+
+        var upperBound = Picked.Count > 0 ? Picked.Count : MaxPicks;
+        if (habitIndex >= upperBound)
+        {
+            return false;
+        }
+
+        if (PreviewCheckedIn && PreviewCheckedIndex == habitIndex)
+        {
+            PreviewCheckedIn = false;
+            PreviewCheckedIndex = -1;
+            return false;
+        }
+
+        PreviewCheckedIndex = habitIndex;
+        PreviewCheckedIn = true;
+        return true;
+    }
+
+    private void NormalizePreviewCheckIn()
+    {
+        if (!PreviewCheckedIn)
+        {
+            if (PreviewCheckedIndex != -1)
+            {
+                PreviewCheckedIndex = -1;
+            }
+
+            return;
+        }
+
+        if (Picked.Count == 0)
+        {
+            PreviewCheckedIn = false;
+            PreviewCheckedIndex = -1;
+            return;
+        }
+
+        if (PreviewCheckedIndex < 0 || PreviewCheckedIndex >= Picked.Count)
+        {
+            PreviewCheckedIndex = Picked.Count - 1;
+        }
+    }
+
+    /// <summary>Cập nhật ngôn ngữ mới cho tên Buddy mặc định, danh sách gợi ý và các mẫu chưa sửa tay.</summary>
+    public void RefreshLocalization()
+    {
+        var nextDefaultBuddyName = _localizer["onboarding.buddy.default"];
+        if (string.Equals(BuddyName?.Trim(), _defaultBuddyName, StringComparison.Ordinal))
+        {
+            BuddyName = nextDefaultBuddyName;
+        }
+
+        _defaultBuddyName = nextDefaultBuddyName;
+        RefreshSuggestions();
+
+        var language = _localizer.Language;
+        foreach (var pick in Picked)
+        {
+            pick.UpdateLocalizedTemplateFields(language);
+        }
+    }
+
+    private void SeedStarterPicksIfEmpty()
+    {
+        if (_starterPicksSeeded || SelectedTopics.Count == 0)
+        {
+            return;
+        }
+
+        if (Picked.Count > 0)
+        {
+            _starterPicksSeeded = true;
+            return;
+        }
+
+        const int maxStarterPicks = 2;
+
+        foreach (var topic in AllTopics)
+        {
+            if (!SelectedTopics.Contains(topic))
+            {
+                continue;
+            }
+
+            var first = HabitTemplates.All.FirstOrDefault(t => t.Topic == topic && !IsPicked(t));
+            if (first is not null && TogglePick(first) && Picked.Count >= maxStarterPicks)
+            {
+                break;
+            }
+        }
+
+        if (Picked.Count < maxStarterPicks)
+        {
+            foreach (var template in HabitTemplates.For(SelectedTopics))
+            {
+                if (IsPicked(template))
+                {
+                    continue;
+                }
+
+                if (!TogglePick(template) || Picked.Count >= maxStarterPicks)
+                {
+                    break;
+                }
+            }
+        }
+
+        _starterPicksSeeded = true;
     }
 
     // ------------------------------------------------------------------ điều hướng
@@ -239,7 +451,13 @@ public sealed partial class OnboardingViewModel : ObservableObject
             return false;
         }
 
-        Step = (OnboardingStep)((int)Step + 1);
+        var nextStep = (OnboardingStep)((int)Step + 1);
+        if (Step == OnboardingStep.Goals && nextStep == OnboardingStep.Habits)
+        {
+            SeedStarterPicksIfEmpty();
+        }
+
+        Step = nextStep;
         await SaveStateAsync();
         return true;
     }
@@ -290,7 +508,6 @@ public sealed partial class OnboardingViewModel : ObservableObject
 
             foreach (var pick in Picked)
             {
-                var template = pick.Template;
                 var draft = new HabitDraft(
                     pick.Name,
                     HabitIcon.Emoji(pick.Emoji),
@@ -298,7 +515,7 @@ public sealed partial class OnboardingViewModel : ObservableObject
                     pick.Target,
                     pick.Unit,
                     pick.TimeOfDay,
-                    template?.ToFrequency(today),
+                    pick.ResolveFrequency(today),
                     null,
                     null,
                     reminders);
@@ -319,6 +536,7 @@ public sealed partial class OnboardingViewModel : ObservableObject
                 BuddyColor = BuddyColor
             });
 
+            await _settings.SetAsync(SettingKeys.WidgetsAutoStart, EnableDesktopWidget ? "1" : "0");
             await _settings.SetAsync(SettingKeys.OnboardingDone, "1");
             await _settings.RemoveAsync(SettingKeys.OnboardingState);
             return new OnboardingResult(created, []);
@@ -331,7 +549,7 @@ public sealed partial class OnboardingViewModel : ObservableObject
 
     // ------------------------------------------------------------------ lưu/khôi phục tiến độ
 
-    private sealed record PickedState(string? TemplateId, string Name, int Target);
+    private sealed record PickedState(string? TemplateId, string Name, int Target, string? SchedulePreset = null);
 
     private sealed record State(
         int Step,
@@ -340,18 +558,20 @@ public sealed partial class OnboardingViewModel : ObservableObject
         string BuddyName,
         string BuddyColor,
         string Reminder,
-        string CustomTime);
+        string CustomTime,
+        bool? EnableDesktopWidget = null);
 
     private async Task SaveStateAsync()
     {
         var state = new State(
             (int)Step,
             SelectedTopics.Select(t => t.ToString()).ToList(),
-            Picked.Select(p => new PickedState(p.Template?.Id, p.Name, p.Target)).ToList(),
+            Picked.Select(p => new PickedState(p.Template?.Id, p.Name, p.Target, p.SchedulePreset.ToString())).ToList(),
             BuddyName,
             BuddyColor,
             ReminderChoice.ToString(),
-            CustomReminderTime.ToString("HH:mm"));
+            CustomReminderTime.ToString("HH:mm"),
+            EnableDesktopWidget);
 
         await _settings.SetAsync(SettingKeys.OnboardingState, JsonSerializer.Serialize(state, DomainJson.Options));
     }
@@ -374,7 +594,7 @@ public sealed partial class OnboardingViewModel : ObservableObject
             }
 
             SelectedTopics.Clear();
-            foreach (var name in state.Topics)
+            foreach (var name in state.Topics ?? [])
             {
                 if (Enum.TryParse<HabitTopic>(name, out var topic))
                 {
@@ -386,19 +606,28 @@ public sealed partial class OnboardingViewModel : ObservableObject
 
             Picked.Clear();
             var language = _localizer.Language;
-            foreach (var pick in state.Picks)
+            foreach (var pick in state.Picks ?? [])
             {
                 var template = pick.TemplateId is null ? null : HabitTemplates.Find(pick.TemplateId);
+                var preset = Enum.TryParse<OnboardingSchedulePreset>(pick.SchedulePreset, ignoreCase: true, out var parsedPreset)
+                    ? parsedPreset
+                    : OnboardingSchedulePreset.TemplateDefault;
+                var isNameCustomized = template is null ||
+                    (!string.Equals(pick.Name, template.Name("vi"), StringComparison.Ordinal) &&
+                     !string.Equals(pick.Name, template.Name("en"), StringComparison.Ordinal));
+
                 Picked.Add(template is null
-                    ? new PickedHabit(null, pick.Name, "✨", HabitKind.Boolean, 1, null, TimeOfDay.Anytime)
-                    : new PickedHabit(template, pick.Name, template.Emoji, template.Kind, pick.Target, template.Unit(language), template.TimeOfDay));
+                    ? new PickedHabit(null, pick.Name, "✨", HabitKind.Boolean, 1, null, TimeOfDay.Anytime, preset, isNameCustomized: true)
+                    : new PickedHabit(template, pick.Name, template.Emoji, template.Kind, pick.Target, template.Unit(language), template.TimeOfDay, preset, isNameCustomized));
             }
 
-            BuddyName = state.BuddyName;
-            BuddyColor = state.BuddyColor;
+            BuddyName = state.BuddyName ?? _defaultBuddyName;
+            BuddyColor = string.IsNullOrWhiteSpace(state.BuddyColor) ? HabitCreationService.PresetColors[0] : state.BuddyColor;
             ReminderChoice = Enum.TryParse<ReminderChoice>(state.Reminder, out var choice) ? choice : ReminderChoice.Evening;
             CustomReminderTime = TimeOnly.TryParse(state.CustomTime, out var custom) ? custom : CustomReminderTime;
+            EnableDesktopWidget = state.EnableDesktopWidget ?? true;
             Step = Enum.IsDefined((OnboardingStep)state.Step) ? (OnboardingStep)state.Step : OnboardingStep.Welcome;
+            _starterPicksSeeded = Picked.Count > 0 || Step >= OnboardingStep.Habits;
             OnPropertyChanged(nameof(CanGoNext));
         }
         catch (JsonException)
